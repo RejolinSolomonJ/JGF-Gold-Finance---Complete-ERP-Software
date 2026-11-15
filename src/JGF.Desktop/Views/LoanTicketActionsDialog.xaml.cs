@@ -28,8 +28,9 @@ public partial class LoanTicketActionsDialog : Window
 
         Loaded += (s, e) =>
         {
-            RbSheet1.IsChecked = true;
             LoadVisuals();
+            RbSheet1.IsChecked = true;
+            UpdateActivePreview();
         };
     }
 
@@ -45,21 +46,33 @@ public partial class LoanTicketActionsDialog : Window
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to build loan ticket visuals.");
-            MessageBox.Show($"Failed to generate document preview: {ex.Message}", "Preview Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
     private void UpdateActivePreview()
     {
-        if (PnlPreviewContainer == null || RbSheet1 == null) return;
+        try
+        {
+            if (PnlPreviewContainer == null || RbSheet1 == null) return;
 
-        if (RbSheet1.IsChecked == true)
-        {
-            PnlPreviewContainer.Content = _visualSheet1;
+            if (RbSheet1.IsChecked == true)
+            {
+                if (_visualSheet1 != null)
+                {
+                    PnlPreviewContainer.Content = _visualSheet1;
+                }
+            }
+            else
+            {
+                if (_visualSheet2 != null)
+                {
+                    PnlPreviewContainer.Content = _visualSheet2;
+                }
+            }
         }
-        else
+        catch (Exception ex)
         {
-            PnlPreviewContainer.Content = _visualSheet2;
+            Log.Error(ex, "Failed to update active preview in ticket actions dialog.");
         }
     }
 
