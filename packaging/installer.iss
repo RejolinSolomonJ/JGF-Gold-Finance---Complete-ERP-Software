@@ -51,8 +51,8 @@ Name: "{commonappdata}\JGF\Backups"; Flags: uninsneveruninstall; Permissions: us
 Name: "{commonappdata}\JGF\Data"; Flags: uninsneveruninstall; Permissions: users-modify authusers-modify
 
 [Files]
-; 1. Application Binaries (self-contained win-x64 Release)
-Source: "..\src\JGF.Desktop\bin\Release\net8.0-windows\publish\win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 1. Application Binaries (win-x64 Release)
+Source: "..\src\JGF.Desktop\bin\Release\net8.0-windows\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; 2. Tamil Unicode Font (Noto Sans Tamil) for Receipt and Report rendering
 Source: "fonts\NotoSansTamil-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "Noto Sans Tamil"; Flags: onlyifdoesntexist uninsneveruninstall
@@ -179,8 +179,8 @@ begin
       HardenScript := ExpandConstant('{app}\scripts\security\harden-postgresql.ps1');
       if FileExists(HardenScript) then
       begin
-        WizardForm.StatusLabel.Caption := 'Hardening PostgreSQL and provisioning jgf_app role...';
-        PowerShellCmd := '-NoProfile -ExecutionPolicy Bypass -File "' + HardenScript + '" -Pc2LanIp "' + Pc2Ip + '" -AppPassword "' + AppPass + '"';
+        WizardForm.StatusLabel.Caption := 'Configuring PostgreSQL and provisioning jgf_app role...';
+        PowerShellCmd := '-NoProfile -ExecutionPolicy Bypass -File "' + HardenScript + '" -Pc2LanIp "' + Pc2Ip + '" -AppPassword "' + AppPass + '" -PgPassword "' + PgSuperPass + '"';
         Exec('powershell.exe', PowerShellCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
       end;
 

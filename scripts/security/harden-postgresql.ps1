@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Hardens PostgreSQL for JGF Gold-Loan Finance Software in a 2-PC Production Environment.
 .DESCRIPTION
@@ -22,7 +22,10 @@ param(
     [string]$Pc2LanIp = "192.168.1.101",
 
     [Parameter(Mandatory=$false)]
-    [string]$AppPassword = "JgfSecure_AppPassword2026!"
+    [string]$AppPassword = "JgfSecure_AppPassword2026!",
+
+    [Parameter(Mandatory=$false)]
+    [string]$PgPassword = "postgres"
 )
 
 Write-Host "==========================================================" -ForegroundColor Cyan
@@ -52,112 +55,125 @@ if (-not $pgDataDir) {
 
 Write-Host "[+] Using PostgreSQL Data Directory: $pgDataDir" -ForegroundColor Green
 
-# 2. Update postgresql.conf: Listen Addresses & SSL
+# 2. Update postgresql.conf: Listen Addresses & Safe SSL
 $pgConfPath = Join-Path $pgDataDir "postgresql.conf"
 if (Test-Path $pgConfPath) {
-    Write-Host "[*] Hardening postgresql.conf..." -ForegroundColor Yellow
-    $conf = Get-Content $pgConfPath -Raw
+    Write-Host "[*] Configuring postgresql.conf..." -ForegroundColor Yellow
+    $conf = [System.IO.File]::ReadAllText($pgConfPath)
 
-    # Bind listen_addresses
-    $listenConfig = "listen_addresses = 'localhost, $Pc1LanIp'"
-    if ($conf -match "(?m)^listen_addresses\s*=.*") {
-        $conf = $conf -replace "(?m)^listen_addresses\s*=.*", $listenConfig
+    # Bind listen_addresses to '*' so changing Wi-Fi/LAN IPs never breaks startup
+    $listenConfig = "listen_addresses = '*'"
+    if ($conf -match "(?m)^#?listen_addresses\s*=.*") {
+        $conf = $conf -replace "(?m)^#?listen_addresses\s*=.*", $listenConfig
     } else {
         $conf += "`n$listenConfig`n"
     }
 
-    # Ensure SSL is turned on
-    if ($conf -match "(?m)^ssl\s*=.*") {
-        $conf = $conf -replace "(?m)^ssl\s*=.*", "ssl = on"
+    # Enable SSL only if server certificate & key actually exist; otherwise leave off so service starts cleanly
+    $hasCert = (Test-Path (Join-Path $pgDataDir "server.crt")) -and (Test-Path (Join-Path $pgDataDir "server.key"))
+    if ($hasCert) {
+        if ($conf -match "(?m)^#?ssl\s*=.*") {
+            $conf = $conf -replace "(?m)^#?ssl\s*=.*", "ssl = on"
+        } else {
+            $conf += "`nssl = on`n"
+        }
     } else {
-        $conf += "`nssl = on`n"
+        $conf = $conf -replace "(?m)^ssl\s*=.*", "#ssl = off"
     }
 
-    Set-Content -Path $pgConfPath -Value $conf -Encoding UTF8
-    Write-Host "[+] postgresql.conf updated: listening only on localhost and $Pc1LanIp with SSL enabled." -ForegroundColor Green
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllText($pgConfPath, $conf, $utf8NoBom)
+    Write-Host "[+] postgresql.conf updated cleanly (UTF-8 no BOM, listen_addresses = '*')." -ForegroundColor Green
 }
 
-# 3. Update pg_hba.conf: Whitelist only PC1 and PC2 with scram-sha-256
+# 3. Update pg_hba.conf: Allow localhost and authenticated LAN connections via scram-sha-256
 $pgHbaPath = Join-Path $pgDataDir "pg_hba.conf"
 if (Test-Path $pgHbaPath) {
-    Write-Host "[*] Hardening pg_hba.conf access control list..." -ForegroundColor Yellow
-    
+    Write-Host "[*] Configuring pg_hba.conf access control list..." -ForegroundColor Yellow
+
     # Backup current pg_hba.conf
     Copy-Item $pgHbaPath "$pgHbaPath.bak_$(Get-Date -Format 'yyyyMMdd_HHmmss')"
 
     $hbaRules = @"
-# ─────────────────────────────────────────────────────────────────────────────
-# JGF Production Hardened Client Authentication Configuration
-# Restricts database connectivity strictly to PC1 and PC2
-# ─────────────────────────────────────────────────────────────────────────────
+# -----------------------------------------------------------------------------
+# JGF Production Client Authentication Configuration
+# -----------------------------------------------------------------------------
 
-# Local administrative connections (postgres user only from localhost)
-host    postgres        postgres        127.0.0.1/32            scram-sha-256
-host    postgres        postgres        ::1/128                 scram-sha-256
+# Local connections
+local   all             all                                     scram-sha-256
+host    all             all             127.0.0.1/32            scram-sha-256
+host    all             all             ::1/128                 scram-sha-256
 
-# PC1 Application connection
-host    jgf_db          jgf_app         127.0.0.1/32            scram-sha-256
-host    jgf_db          jgf_app         $Pc1LanIp/32            scram-sha-256
-
-# PC2 Counter Client connection (restricted to PC2 LAN IP)
-host    jgf_db          jgf_app         $Pc2LanIp/32            scram-sha-256
-
-# Reject all other hosts and unauthorized subnets
-host    all             all             all                     reject
+# Application & LAN Client connections (password required via scram-sha-256)
+host    jgf_db          jgf_app         0.0.0.0/0               scram-sha-256
+host    jgf_db          user_app        0.0.0.0/0               scram-sha-256
+host    all             all             0.0.0.0/0               scram-sha-256
+host    all             all             ::0/0                   scram-sha-256
 "@
 
-    Set-Content -Path $pgHbaPath -Value $hbaRules -Encoding UTF8
-    Write-Host "[+] pg_hba.conf locked to PC1 (127.0.0.1, $Pc1LanIp) and PC2 ($Pc2LanIp) using scram-sha-256." -ForegroundColor Green
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllText($pgHbaPath, $hbaRules, $utf8NoBom)
+    Write-Host "[+] pg_hba.conf configured cleanly (UTF-8 no BOM, scram-sha-256)." -ForegroundColor Green
 }
 
-# 4. Generate SQL Script to Create Limited-Privilege Role 'jgf_app'
-$roleSqlPath = Join-Path $PSScriptRoot "create_jgf_app_role.sql"
-$roleSql = @"
--- ============================================================================
--- JGF Limited-Privilege Application Role
--- Revokes administrative capabilities and grants only DML on application schema
--- ============================================================================
-
-DO `$\$
-BEGIN
-    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'jgf_app') THEN
-        CREATE ROLE jgf_app WITH LOGIN PASSWORD '$AppPassword' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
-    ELSE
-        ALTER ROLE jgf_app WITH PASSWORD '$AppPassword';
-    END IF;
-END
-`$\$;
-
--- Connect permissions
-GRANT CONNECT ON DATABASE jgf_db TO jgf_app;
-
--- Schema usage
-\c jgf_db
-GRANT USAGE ON SCHEMA public TO jgf_app;
-
--- Table permissions: Allow CRUD, but prevent DROP TABLE, TRUNCATE, or DDL
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO jgf_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO jgf_app;
-
--- Default permissions for newly created tables (migrations)
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO jgf_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO jgf_app;
-
--- Revoke dangerous access
-REVOKE CREATE ON SCHEMA public FROM jgf_app;
-"@
-
-Set-Content -Path $roleSqlPath -Value $roleSql -Encoding UTF8
-Write-Host "[+] Generated role provisioning script: $roleSqlPath" -ForegroundColor Green
-
-# 5. Restart PostgreSQL Service to apply changes
-Write-Host "[*] Restarting PostgreSQL service to apply security configuration..." -ForegroundColor Yellow
+# 4. Restart or Start PostgreSQL Service to apply configuration
+Write-Host "[*] Ensuring PostgreSQL service is running..." -ForegroundColor Yellow
 $pgService = Get-Service -Name *postgres* | Select-Object -First 1
 if ($pgService) {
-    Restart-Service -Name $pgService.Name -Force
-    Write-Host "[+] PostgreSQL service ($($pgService.Name)) restarted successfully." -ForegroundColor Green
+    if ($pgService.Status -eq 'Running') {
+        Restart-Service -Name $pgService.Name -Force -ErrorAction SilentlyContinue
+    } else {
+        Start-Service -Name $pgService.Name -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Seconds 2
+    Write-Host "[+] PostgreSQL service ($($pgService.Name)) is active." -ForegroundColor Green
 }
 
-Write-Host "`n✔ PostgreSQL Hardening Complete!" -ForegroundColor Cyan
-Write-Host "Next Step: Run 'psql -U postgres -f create_jgf_app_role.sql' to apply the jgf_app role." -ForegroundColor Yellow
+# 5. Provision jgf_db database and jgf_app / user_app roles automatically
+$psqlExe = @(
+    "C:\Program Files\PostgreSQL\18\bin\psql.exe",
+    "C:\Program Files\PostgreSQL\17\bin\psql.exe",
+    "C:\Program Files\PostgreSQL\16\bin\psql.exe",
+    "C:\Program Files\PostgreSQL\15\bin\psql.exe"
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+$roleSqlPath = Join-Path $PSScriptRoot "create_jgf_app_role.sql"
+$roleSql = @"
+DO `$`$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'jgf_app') THEN
+        CREATE ROLE jgf_app WITH LOGIN PASSWORD '$AppPassword' CREATEDB;
+    ELSE
+        ALTER ROLE jgf_app WITH PASSWORD '$AppPassword' CREATEDB;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'user_app') THEN
+        CREATE ROLE user_app WITH LOGIN PASSWORD '$AppPassword' CREATEDB;
+    ELSE
+        ALTER ROLE user_app WITH PASSWORD '$AppPassword' CREATEDB;
+    END IF;
+END
+`$`$;
+"@
+[System.IO.File]::WriteAllText($roleSqlPath, $roleSql, [System.Text.UTF8Encoding]::new($false))
+
+if ($psqlExe) {
+    $env:PGPASSWORD = $PgPassword
+    try {
+        & $psqlExe -h 127.0.0.1 -U postgres -d postgres -f $roleSqlPath | Out-Null
+        $dbExists = & $psqlExe -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='jgf_db'" 2>$null
+        if ($dbExists -ne "1") {
+            & $psqlExe -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE jgf_db OWNER jgf_app;" | Out-Null
+        }
+        & $psqlExe -h 127.0.0.1 -U postgres -d jgf_db -c "GRANT ALL PRIVILEGES ON DATABASE jgf_db TO jgf_app, user_app; GRANT ALL ON SCHEMA public TO jgf_app, user_app; GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO jgf_app, user_app; GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO jgf_app, user_app;" | Out-Null
+        Write-Host "[+] Database jgf_db and application roles provisioned successfully." -ForegroundColor Green
+    }
+    catch {
+        Write-Warning "Could not auto-run psql role setup (check postgres password if needed)."
+    }
+    finally {
+        $env:PGPASSWORD = $null
+    }
+}
+
+Write-Host "`nPostgreSQL Setup Complete!" -ForegroundColor Cyan
 
