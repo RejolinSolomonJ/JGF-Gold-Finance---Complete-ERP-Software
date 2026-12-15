@@ -1,3 +1,5 @@
+using JGF.Domain.Entities;
+
 namespace JGF.Application.Loans;
 
 /// <summary>
@@ -46,6 +48,14 @@ public interface IInterestCalculator
         int tenureMonths = 12,
         int gracePeriodDays = 7,
         int minimumInterestDays = 30,
+        bool roundUpToNextMonth = false);
+
+    InterestCalculationResult CalculateInterest(
+        Scheme scheme,
+        decimal principal,
+        DateOnly pledgeDate,
+        DateOnly calculateUpToDate,
+        DateOnly? lastInterestPaidDate = null,
         bool roundUpToNextMonth = false);
 }
 

@@ -36,13 +36,26 @@ public partial class ReceiptActionsDialog : Window
         }
 
         // Render preview
-        var visual = ReceiptPrintHelper.CreateReceiptVisual(_receipt, _loan, _customer);
-        PnlPreviewContainer.Content = visual;
+        UpdatePreview();
+    }
+
+    private void UpdatePreview()
+    {
+        if (PnlPreviewContainer == null) return;
+        bool isThermal = RbThermal?.IsChecked == true;
+        PnlPreviewContainer.Content = isThermal
+            ? ReceiptPrintHelper.CreateThermalReceiptVisual(_receipt, _loan, _customer)
+            : ReceiptPrintHelper.CreateReceiptVisual(_receipt, _loan, _customer);
+    }
+
+    private void OnFormatChanged(object sender, RoutedEventArgs e)
+    {
+        UpdatePreview();
     }
 
     private void OnDirectPrintClick(object sender, RoutedEventArgs e)
     {
-        ReceiptPrintHelper.PrintReceipt(_receipt, _loan, _customer, this);
+        ReceiptPrintHelper.PrintReceipt(_receipt, _loan, _customer, this, isThermal80mm: RbThermal?.IsChecked == true);
     }
 
     private async void OnDownloadPdfClick(object sender, RoutedEventArgs e)

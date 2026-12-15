@@ -1,11 +1,189 @@
+using JGF.Domain.Entities;
+using JGF.Domain.Enums;
+
 namespace JGF.Application.Loans;
 
 /// <summary>
 /// Standard Gold Loan interest calculation engine adhering to Tamil Nadu pawn broker conventions.
-/// Handles simple interest by days, minimum 1-month rule, tenure maturity, grace periods, and penal rates.
+/// Handles simple, compound, and slab-based interest, minimum 1-month rule, tenure maturity, grace periods, and penal rates.
 /// </summary>
 public class StandardInterestCalculator : IInterestCalculator
 {
+    public InterestCalculationResult CalculateInterest(
+        Scheme scheme,
+        decimal principal,
+        DateOnly pledgeDate,
+        DateOnly calculateUpToDate,
+        DateOnly? lastInterestPaidDate = null,
+        bool roundUpToNextMonth = false)
+    {
+        ArgumentNullException.ThrowIfNull(scheme);
+
+        if (principal <= 0)
+        {
+            return new InterestCalculationResult(
+                calculateUpToDate, principal, principal, 0, 0, 0, 0, 0, 0, new List<InterestPeriodBreakdown>());
+        }
+
+        var effectiveMonthlyRate = scheme.InterestRatePerMonth;
+
+        // If amount slabs are configured on the scheme, override the default rate with the matching bracket
+        if (scheme.Slabs != null && scheme.Slabs.Count > 0)
+        {
+            var matchedSlab = scheme.Slabs
+                .Where(s => !s.IsDeleted && principal >= s.MinAmount && principal <= s.MaxAmount)
+                .OrderBy(s => s.MinAmount)
+                .FirstOrDefault()
+                ?? scheme.Slabs.Where(s => !s.IsDeleted).OrderByDescending(s => s.MaxAmount).FirstOrDefault();
+
+            if (matchedSlab != null)
+            {
+                effectiveMonthlyRate = matchedSlab.InterestRatePerMonth;
+            }
+        }
+
+        var effectiveMinDays = scheme.MinimumInterestDays > 0
+            ? scheme.MinimumInterestDays
+            : Math.Max(0, scheme.MinimumInterestMonths * 30);
+
+        if (scheme.InterestMethod == InterestMethod.Compound)
+        {
+            return CalculateCompoundInterest(
+                principal,
+                effectiveMonthlyRate,
+                scheme.PenalInterestRatePerMonth,
+                pledgeDate,
+                calculateUpToDate,
+                lastInterestPaidDate,
+                scheme.TenureMonths,
+                scheme.GraceDaysAfterExpiry,
+                effectiveMinDays,
+                roundUpToNextMonth);
+        }
+
+        return CalculateInterest(
+            principal,
+            effectiveMonthlyRate,
+            scheme.PenalInterestRatePerMonth,
+            pledgeDate,
+            calculateUpToDate,
+            lastInterestPaidDate,
+            scheme.TenureMonths,
+            scheme.GraceDaysAfterExpiry,
+            effectiveMinDays,
+            roundUpToNextMonth);
+    }
+
+    private static InterestCalculationResult CalculateCompoundInterest(
+        decimal principal,
+        decimal monthlyInterestRate,
+        decimal monthlyPenalRate,
+        DateOnly pledgeDate,
+        DateOnly calculateUpToDate,
+        DateOnly? lastInterestPaidDate,
+        int tenureMonths,
+        int gracePeriodDays,
+        int minimumInterestDays,
+        bool roundUpToNextMonth)
+    {
+        var startDate = lastInterestPaidDate ?? pledgeDate;
+        if (calculateUpToDate <= startDate)
+        {
+            return new InterestCalculationResult(
+                calculateUpToDate, principal, principal, 0, 0, 0, 0, 0, principal, new List<InterestPeriodBreakdown>());
+        }
+
+        var breakdown = new List<InterestPeriodBreakdown>();
+        var elapsedDays = calculateUpToDate.DayNumber - startDate.DayNumber;
+        var effectiveDays = (!lastInterestPaidDate.HasValue && elapsedDays < minimumInterestDays)
+            ? minimumInterestDays
+            : elapsedDays;
+
+        var maturityDate = pledgeDate.AddMonths(tenureMonths);
+        var graceExpiryDate = maturityDate.AddDays(gracePeriodDays);
+
+        decimal regularInterest = 0m;
+        decimal penalInterest = 0m;
+
+        static decimal CompoundAmount(decimal basePrincipal, decimal monthlyRatePct, decimal months)
+        {
+            if (months <= 0m || monthlyRatePct <= 0m) return 0m;
+            var factor = (decimal)Math.Pow(1.0 + (double)(monthlyRatePct / 100m), (double)months);
+            return Math.Round(basePrincipal * (factor - 1m), 2, MidpointRounding.AwayFromZero);
+        }
+
+        if (calculateUpToDate <= graceExpiryDate)
+        {
+            var monthsCharged = CalculateMonthsCharged(effectiveDays, roundUpToNextMonth);
+            regularInterest = CompoundAmount(principal, monthlyInterestRate, monthsCharged);
+
+            breakdown.Add(new InterestPeriodBreakdown(
+                startDate,
+                calculateUpToDate,
+                principal,
+                effectiveDays,
+                monthsCharged,
+                monthlyInterestRate,
+                regularInterest,
+                false,
+                "Compound regular interest"));
+        }
+        else
+        {
+            var regularDays = Math.Max(0, graceExpiryDate.DayNumber - startDate.DayNumber);
+            if (regularDays < minimumInterestDays && !lastInterestPaidDate.HasValue)
+            {
+                regularDays = minimumInterestDays;
+            }
+
+            var regularMonths = CalculateMonthsCharged(regularDays, roundUpToNextMonth);
+            regularInterest = CompoundAmount(principal, monthlyInterestRate, regularMonths);
+
+            breakdown.Add(new InterestPeriodBreakdown(
+                startDate,
+                graceExpiryDate,
+                principal,
+                regularDays,
+                regularMonths,
+                monthlyInterestRate,
+                regularInterest,
+                false,
+                "Compound regular tenure interest"));
+
+            var penalDays = calculateUpToDate.DayNumber - graceExpiryDate.DayNumber;
+            var penalMonths = CalculateMonthsCharged(penalDays, roundUpToNextMonth);
+            var totalOverdueRate = monthlyInterestRate + monthlyPenalRate;
+            var compoundedBalance = principal + regularInterest;
+            penalInterest = CompoundAmount(compoundedBalance, totalOverdueRate, penalMonths);
+
+            breakdown.Add(new InterestPeriodBreakdown(
+                graceExpiryDate,
+                calculateUpToDate,
+                compoundedBalance,
+                penalDays,
+                penalMonths,
+                totalOverdueRate,
+                penalInterest,
+                true,
+                $"Compound overdue penal interest on principal + accrued interest ({monthlyInterestRate}% + {monthlyPenalRate}%)"));
+        }
+
+        var totalInterest = regularInterest + penalInterest;
+        var totalOutstanding = principal + totalInterest;
+        var totalChargedMonths = breakdown.Sum(b => b.Months);
+
+        return new InterestCalculationResult(
+            calculateUpToDate,
+            principal,
+            principal,
+            effectiveDays,
+            totalChargedMonths,
+            regularInterest,
+            penalInterest,
+            totalInterest,
+            totalOutstanding,
+            breakdown);
+    }
     public InterestCalculationResult CalculateInterest(
         decimal principal,
         decimal monthlyInterestRate,

@@ -7,8 +7,8 @@
         mc:Ignorable="d"
         Title="JGF — Jeba Gold Finance (தமிழ்நாடு)" 
         Icon="pack://application:,,,/Assets/app.ico"
-        Height="800" Width="1366"
-        MinHeight="720" MinWidth="1100"
+        Height="740" Width="1340"
+        MinHeight="680" MinWidth="1024"
         WindowStartupLocation="CenterScreen"
         WindowState="Maximized"
         common:KeyboardNavigationHelper.EnableEnterKeyNavigation="True">

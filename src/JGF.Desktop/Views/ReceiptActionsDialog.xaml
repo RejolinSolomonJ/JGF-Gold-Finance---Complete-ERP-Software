@@ -20,12 +20,13 @@
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/> <!-- Header Status -->
+            <RowDefinition Height="Auto"/> <!-- Print Format Toggle -->
             <RowDefinition Height="*"/>    <!-- Scrollable Visual Preview -->
             <RowDefinition Height="Auto"/> <!-- Action Buttons -->
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <Border Grid.Row="0" Background="#DCFCE7" BorderBrush="#16A34A" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,12">
+        <Border Grid.Row="0" Background="#DCFCE7" BorderBrush="#16A34A" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,10">
             <DockPanel LastChildFill="True">
                 <TextBlock Text="✔️" FontSize="22" VerticalAlignment="Center" Margin="0,0,10,0"/>
                 <StackPanel VerticalAlignment="Center">
@@ -35,15 +36,24 @@
             </DockPanel>
         </Border>
 
+        <!-- Print Preview Format Switch -->
+        <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,10">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Print Preview Format:" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="#334155"/>
+                <RadioButton x:Name="RbStandard" Content="Standard (A4 / A5)" GroupName="ReceiptFormat" IsChecked="True" FontSize="12" Margin="0,0,16,0" VerticalAlignment="Center" Checked="OnFormatChanged"/>
+                <RadioButton x:Name="RbThermal" Content="Thermal Printer (80mm Roll)" GroupName="ReceiptFormat" FontSize="12" VerticalAlignment="Center" Checked="OnFormatChanged"/>
+            </StackPanel>
+        </Border>
+
         <!-- Receipt Preview Card -->
-        <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="6" Margin="0,0,0,14" ClipToBounds="True">
+        <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="6" Margin="0,0,0,14" ClipToBounds="True">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
                 <ContentPresenter x:Name="PnlPreviewContainer" Margin="16" HorizontalAlignment="Center"/>
             </ScrollViewer>
         </Border>
 
         <!-- Action Buttons Footer -->
-        <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="6" Padding="12,10">
+        <Border Grid.Row="3" Background="#FFFFFF" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="6" Padding="12,10">
             <DockPanel LastChildFill="False">
                 <Button x:Name="BtnClose" Content="Close" DockPanel.Dock="Left" Width="90" Height="36"
                         Style="{DynamicResource SecondaryButtonStyle}" Click="OnCloseClick" IsCancel="True"/>

@@ -62,6 +62,24 @@ public class ReceiptService : DbServiceBase, IReceiptService
     {
         _permissionService.EnsurePermission(dto.UserRole, Permission.CreateReceipt);
 
+        if (dto.PrincipalAmount < 0 || dto.InterestAmount < 0 || dto.PenalInterestAmount < 0 ||
+            dto.PostalCharges < 0 || dto.OtherCharges < 0 || dto.AdjustmentAmount < 0)
+        {
+            throw new ArgumentException("Receipt payment and adjustment amounts cannot be negative.");
+        }
+
+        var computedTotal = dto.PrincipalAmount + dto.InterestAmount + dto.PenalInterestAmount
+                          + dto.PostalCharges + dto.OtherCharges - dto.AdjustmentAmount;
+        if (computedTotal <= 0)
+        {
+            throw new ArgumentException("Net receipt amount must be greater than zero.");
+        }
+
+        if (dto.ReceiptDate > DateOnly.FromDateTime(DateTime.Today))
+        {
+            throw new ArgumentException("Receipt date cannot be in the future.");
+        }
+
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
@@ -69,6 +87,11 @@ public class ReceiptService : DbServiceBase, IReceiptService
             .Include(l => l.Customer)
             .FirstOrDefaultAsync(l => l.Id == dto.LoanId, ct)
             ?? throw new ArgumentException("Loan not found.");
+
+        if (dto.ReceiptDate < loan.PledgeDate)
+        {
+            throw new ArgumentException("Receipt date cannot be earlier than the loan pledge date.");
+        }
 
         if (loan.Status == LoanStatus.Closed)
         {

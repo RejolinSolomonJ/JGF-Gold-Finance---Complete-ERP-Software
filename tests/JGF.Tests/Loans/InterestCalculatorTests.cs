@@ -1,5 +1,7 @@
 using FluentAssertions;
 using JGF.Application.Loans;
+using JGF.Domain.Entities;
+using JGF.Domain.Enums;
 using Xunit;
 
 namespace JGF.Tests.Loans;
@@ -118,6 +120,57 @@ public class InterestCalculatorTests
         // Overdue days charged with penal surcharge (1.5% + 0.5% = 2.0%/month)
         result.PenalInterest.Should().BeGreaterThan(0);
         result.Breakdown.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void Scenario6_CompoundInterest_AccruesInterestOnInterestAcrossMonths()
+    {
+        // Compound 2% per month on ₹10,000 for 2 months (60 days):
+        // 10000 * ((1.02)^2 - 1) = 10000 * 0.0404 = ₹404.00 (vs ₹400.00 simple)
+        var scheme = new Scheme
+        {
+            Name = "Compound Scheme",
+            InterestMethod = InterestMethod.Compound,
+            InterestRatePerMonth = 2.0m,
+            PenalInterestRatePerMonth = 0.5m,
+            MaxTenureMonths = 12,
+            GraceDaysAfterExpiry = 7,
+            MinimumInterestDays = 30
+        };
+
+        var result = _calculator.CalculateInterest(
+            scheme,
+            principal: 10000m,
+            pledgeDate: new DateOnly(2026, 1, 1),
+            calculateUpToDate: new DateOnly(2026, 3, 2)); // 60 days = 2 months
+
+        result.RegularInterest.Should().Be(404.00m);
+        result.TotalOutstandingAmount.Should().Be(10404.00m);
+    }
+
+    [Fact]
+    public void Scenario7_SlabInterest_SelectsMatchingAmountBracket()
+    {
+        var scheme = new Scheme
+        {
+            Name = "Slab Gold Scheme",
+            InterestMethod = InterestMethod.Simple,
+            InterestRatePerMonth = 1.5m,
+            MaxTenureMonths = 12,
+            GraceDaysAfterExpiry = 7,
+            MinimumInterestDays = 30,
+            Slabs = new List<SchemeSlab>
+            {
+                new() { MinAmount = 1m, MaxAmount = 50000m, InterestRatePerMonth = 1.0m },
+                new() { MinAmount = 50001m, MaxAmount = 500000m, InterestRatePerMonth = 1.75m }
+            }
+        };
+
+        var smallLoan = _calculator.CalculateInterest(scheme, 40000m, new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 31));
+        var largeLoan = _calculator.CalculateInterest(scheme, 100000m, new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 31));
+
+        smallLoan.RegularInterest.Should().Be(400.00m); // 40000 * 1.0%
+        largeLoan.RegularInterest.Should().Be(1750.00m); // 100000 * 1.75%
     }
 }
 

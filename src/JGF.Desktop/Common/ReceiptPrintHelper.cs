@@ -240,9 +240,64 @@ public static class ReceiptPrintHelper
     }
 
     /// <summary>
+    /// Builds a compact 80mm thermal roll receipt visual (~280px printable width).
+    /// </summary>
+    public static FrameworkElement CreateThermalReceiptVisual(Receipt receipt, Loan loan, Customer customer, bool isDuplicate = false)
+    {
+        var container = new Border
+        {
+            Width = 280,
+            Background = Brushes.White,
+            BorderBrush = BorderBrush,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10)
+        };
+        TextElement.SetFontFamily(container, new FontFamily("Consolas, Noto Sans Tamil, Nirmala UI, Courier New"));
+
+        var stack = new StackPanel();
+        container.Child = stack;
+
+        stack.Children.Add(new TextBlock { Text = "JEBA GOLD FINANCE", FontWeight = FontWeights.Bold, FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brushes.Black });
+        stack.Children.Add(new TextBlock { Text = "South Thamaraikulam, Kanyakumari", FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brushes.Black });
+        stack.Children.Add(new TextBlock { Text = "Cell: 8220557680 | Lic: TN-2020261208108", FontSize = 8.5, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brushes.Black });
+        stack.Children.Add(new TextBlock { Text = "------------------------------------------", FontSize = 9, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 4) });
+        stack.Children.Add(new TextBlock { Text = isDuplicate ? "PAYMENT RECEIPT (DUPLICATE)" : "PAYMENT RECEIPT (ரசீது)", FontWeight = FontWeights.Bold, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) });
+
+        void AddLine(string k, string v, bool bold = false)
+        {
+            var d = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
+            d.Children.Add(new TextBlock { Text = k, FontSize = 9.5, Foreground = Brushes.Black });
+            var rt = new TextBlock { Text = v, FontSize = 9.5, FontWeight = bold ? FontWeights.Bold : FontWeights.Normal, Foreground = Brushes.Black };
+            DockPanel.SetDock(rt, Dock.Right);
+            d.Children.Add(rt);
+            stack.Children.Add(d);
+        }
+
+        AddLine("Receipt No:", receipt.ReceiptNumber, true);
+        AddLine("Date:", receipt.ReceiptDate.ToString("dd-MM-yyyy"));
+        AddLine("Loan No:", loan.LoanNumber, true);
+        AddLine("Customer:", $"{customer.Name} ({customer.Code})");
+        AddLine("Mode:", receipt.PaymentMode.ToString());
+        AddLine("Int. To:", $"{receipt.InterestCalculatedToDate:dd-MM-yyyy} ({receipt.DaysCharged}d)");
+
+        stack.Children.Add(new TextBlock { Text = "------------------------------------------", FontSize = 9, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 4) });
+        AddLine("Principal Paid:", $"₹ {receipt.PrincipalAmount:N2}");
+        AddLine("Interest Paid:", $"₹ {receipt.InterestAmount:N2}");
+        if (receipt.PenalInterestAmount > 0) AddLine("Penal Interest:", $"₹ {receipt.PenalInterestAmount:N2}");
+        if (receipt.PostalCharges > 0) AddLine("Postal Charges:", $"₹ {receipt.PostalCharges:N2}");
+        if (receipt.OtherCharges > 0) AddLine("Other Charges:", $"₹ {receipt.OtherCharges:N2}");
+        stack.Children.Add(new TextBlock { Text = "------------------------------------------", FontSize = 9, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 4) });
+        AddLine("TOTAL RECEIVED:", $"₹ {receipt.TotalAmount:N2}", true);
+        stack.Children.Add(new TextBlock { Text = "------------------------------------------", FontSize = 9, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 6) });
+        stack.Children.Add(new TextBlock { Text = "Thank you! Retain for records.", FontSize = 8.5, HorizontalAlignment = HorizontalAlignment.Center });
+
+        return container;
+    }
+
+    /// <summary>
     /// Sends the receipt visual directly to the printer using Windows PrintDialog.
     /// </summary>
-    public static bool PrintReceipt(Receipt receipt, Loan loan, Customer customer, Window? owner = null, bool isDuplicate = false)
+    public static bool PrintReceipt(Receipt receipt, Loan loan, Customer customer, Window? owner = null, bool isDuplicate = false, bool isThermal80mm = false)
     {
         try
         {
@@ -254,7 +309,9 @@ public static class ReceiptPrintHelper
 
             if (printDlg.ShowDialog() == true)
             {
-                var visual = CreateReceiptVisual(receipt, loan, customer, isDuplicate);
+                var visual = isThermal80mm
+                    ? CreateThermalReceiptVisual(receipt, loan, customer, isDuplicate)
+                    : CreateReceiptVisual(receipt, loan, customer, isDuplicate);
                 visual.Measure(new Size(printDlg.PrintableAreaWidth, double.PositiveInfinity));
                 visual.Arrange(new Rect(new Point(0, 0), visual.DesiredSize));
                 visual.UpdateLayout();

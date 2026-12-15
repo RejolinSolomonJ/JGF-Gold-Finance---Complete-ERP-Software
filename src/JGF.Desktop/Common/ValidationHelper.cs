@@ -45,5 +45,9 @@ public static class ValidationHelper
     public static string FormatDate(DateOnly? date) => date.HasValue ? date.Value.ToString("dd-MMM-yyyy") : "-";
     public static string FormatDate(DateTime date) => date.ToString("dd-MMM-yyyy");
     public static string FormatDate(DateTime? date) => date.HasValue ? date.Value.ToString("dd-MMM-yyyy") : "-";
+    public static string FormatDateNumeric(DateOnly date) => date.ToString("dd-MM-yyyy", System.Globalization.CultureInfo.InvariantCulture);
+
+    public static bool TryParseDateDdMmYyyy(string? text, out DateOnly date) =>
+        DateOnly.TryParseExact(text?.Trim(), "dd-MM-yyyy", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out date);
 }
 

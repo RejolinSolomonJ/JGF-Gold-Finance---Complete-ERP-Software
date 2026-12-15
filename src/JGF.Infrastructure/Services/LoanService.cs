@@ -42,7 +42,7 @@ public class LoanService : DbServiceBase, ILoanService
         return await scope.Context.Loans
             .AsNoTracking()
             .Include(l => l.Customer)
-            .Include(l => l.Scheme)
+            .Include(l => l.Scheme).ThenInclude(s => s.Slabs)
             .Include(l => l.Items).ThenInclude(i => i.JewelType)
             .Include(l => l.Receipts)
             .Include(l => l.LedgerEntries)
@@ -56,7 +56,7 @@ public class LoanService : DbServiceBase, ILoanService
         return await scope.Context.Loans
             .AsNoTracking()
             .Include(l => l.Customer)
-            .Include(l => l.Scheme)
+            .Include(l => l.Scheme).ThenInclude(s => s.Slabs)
             .Include(l => l.Items).ThenInclude(i => i.JewelType)
             .FirstOrDefaultAsync(l => l.LoanNumber.ToUpper() == q || (l.PacketNumber != null && l.PacketNumber.ToUpper() == q), ct);
     }
@@ -68,7 +68,7 @@ public class LoanService : DbServiceBase, ILoanService
         return await scope.Context.Loans
             .AsNoTracking()
             .Include(l => l.Customer)
-            .Include(l => l.Scheme)
+            .Include(l => l.Scheme).ThenInclude(s => s.Slabs)
             .Include(l => l.Items).ThenInclude(i => i.JewelType)
             .Where(l => l.LoanNumber.ToLower().Contains(q) ||
                         l.Customer.Code.ToLower().Contains(q) ||
@@ -262,7 +262,7 @@ public class LoanService : DbServiceBase, ILoanService
 
         var loan = await context.Loans
             .Include(l => l.Customer)
-            .Include(l => l.Scheme)
+            .Include(l => l.Scheme).ThenInclude(s => s.Slabs)
             .FirstOrDefaultAsync(l => l.Id == dto.LoanId, ct)
             ?? throw new ArgumentException("Loan not found.");
 

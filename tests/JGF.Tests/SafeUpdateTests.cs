@@ -51,6 +51,16 @@ public class SafeUpdateTests
         {
             return Task.FromResult(true);
         }
+
+        public Task<BackupSettingsDto> GetBackupSettingsAsync(CancellationToken ct = default)
+        {
+            return Task.FromResult(new BackupSettingsDto("C:\\Fake\\Cloud", "C:\\Fake\\LAN"));
+        }
+
+        public Task SaveBackupSettingsAsync(BackupSettingsDto settings, CancellationToken ct = default)
+        {
+            return Task.CompletedTask;
+        }
     }
 
     private class StubAccountingReportService : IAccountingReportService

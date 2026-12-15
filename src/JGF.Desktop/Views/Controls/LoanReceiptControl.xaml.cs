@@ -206,16 +206,11 @@ public partial class LoanReceiptControl : UserControl
         _monthlyInterestDue = Math.Round(principal * (scheme.InterestRatePerMonth / 100m), 2, MidpointRounding.AwayFromZero);
 
         _calcResult = _interestCalculator.CalculateInterest(
+            scheme,
             principal,
-            scheme.InterestRatePerMonth,
-            scheme.PenalInterestRatePerMonth,
             _loadedLoan.PledgeDate,
             receiptDate,
-            _loadedLoan.LastInterestPaidDate,
-            scheme.MaxTenureMonths,
-            scheme.GraceDaysAfterExpiry,
-            scheme.MinimumInterestDays,
-            false);
+            _loadedLoan.LastInterestPaidDate);
 
         GridInterest.ItemsSource = _calcResult.Breakdown;
 

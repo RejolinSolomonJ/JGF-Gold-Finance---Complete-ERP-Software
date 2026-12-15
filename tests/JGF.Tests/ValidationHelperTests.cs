@@ -80,5 +80,9 @@ public class ValidationHelperTests
         Assert.Equal("09-Nov-2026", ValidationHelper.FormatDate(testDate));
         Assert.Equal("09-Nov-2026", ValidationHelper.FormatDate((DateOnly?)testDate));
         Assert.Equal("-", ValidationHelper.FormatDate((DateOnly?)null));
+        Assert.Equal("09-11-2026", ValidationHelper.FormatDateNumeric(testDate));
+        Assert.True(ValidationHelper.TryParseDateDdMmYyyy("09-11-2026", out var parsed));
+        Assert.Equal(testDate, parsed);
+        Assert.False(ValidationHelper.TryParseDateDdMmYyyy("31-02-2026", out _));
     }
 }
