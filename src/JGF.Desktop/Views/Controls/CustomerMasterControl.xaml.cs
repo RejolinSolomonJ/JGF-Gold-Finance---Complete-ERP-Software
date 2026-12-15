@@ -76,6 +76,8 @@ public partial class CustomerMasterControl : UserControl
             TxtFullName.Text = c.FullName;
             TxtNameTamil.Text = c.NameTamil ?? "";
             TxtGuardian.Text = c.GuardianName ?? "";
+            TxtNomineeName.Text = c.NomineeName ?? "";
+            TxtNomineeRel.Text = string.IsNullOrWhiteSpace(c.NomineeRelationship) ? "Spouse" : c.NomineeRelationship;
             TxtMobile.Text = c.MobileNumber;
             TxtAadhaar.Text = c.AadhaarNumber ?? "";
             TxtPan.Text = c.PanNumber ?? "";
@@ -120,6 +122,8 @@ public partial class CustomerMasterControl : UserControl
         TxtFullName.Text = "";
         TxtNameTamil.Text = "";
         TxtGuardian.Text = "";
+        TxtNomineeName.Text = "";
+        TxtNomineeRel.Text = "Spouse";
         TxtMobile.Text = "";
         TxtAadhaar.Text = "";
         TxtPan.Text = "";
@@ -165,6 +169,7 @@ public partial class CustomerMasterControl : UserControl
     }
 
     private void OnFullNameTextChanged(object sender, TextChangedEventArgs e) => ValidateFullName();
+    private void OnNomineeNameTextChanged(object sender, TextChangedEventArgs e) => ValidateNomineeName();
     private void OnMobileTextChanged(object sender, TextChangedEventArgs e) => ValidateMobile();
     private void OnAadhaarTextChanged(object sender, TextChangedEventArgs e) => ValidateAadhaar();
     private void OnPanTextChanged(object sender, TextChangedEventArgs e) => ValidatePan();
@@ -177,6 +182,13 @@ public partial class CustomerMasterControl : UserControl
         return valid;
     }
 
+    private bool ValidateNomineeName()
+    {
+        var valid = !string.IsNullOrWhiteSpace(TxtNomineeName.Text) && TxtNomineeName.Text.Trim().Length >= 2;
+        TxtNomineeError.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
+        return valid;
+    }
+
     private bool ValidateMobile()
     {
         var valid = ValidationHelper.IsValidMobile(TxtMobile.Text);
@@ -186,7 +198,7 @@ public partial class CustomerMasterControl : UserControl
 
     private bool ValidateAadhaar()
     {
-        var valid = ValidationHelper.IsValidAadhaar(TxtAadhaar.Text);
+        var valid = !string.IsNullOrWhiteSpace(TxtAadhaar.Text) && ValidationHelper.IsValidAadhaar(TxtAadhaar.Text);
         TxtAadhaarError.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
         return valid;
     }
@@ -212,12 +224,14 @@ public partial class CustomerMasterControl : UserControl
         bool c = ValidateAadhaar();
         bool d = ValidatePan();
         bool e = ValidatePincode();
-        return a && b && c && d && e;
+        bool f = ValidateNomineeName();
+        return a && b && c && d && e && f;
     }
 
     private void ClearValidationErrors()
     {
         TxtNameError.Visibility = Visibility.Collapsed;
+        TxtNomineeError.Visibility = Visibility.Collapsed;
         TxtMobileError.Visibility = Visibility.Collapsed;
         TxtAadhaarError.Visibility = Visibility.Collapsed;
         TxtPanError.Visibility = Visibility.Collapsed;
@@ -244,6 +258,8 @@ public partial class CustomerMasterControl : UserControl
                     FullName = TxtFullName.Text.Trim(),
                     NameTamil = TxtNameTamil.Text.Trim(),
                     GuardianName = TxtGuardian.Text.Trim(),
+                    NomineeName = TxtNomineeName.Text.Trim(),
+                    NomineeRelationship = string.IsNullOrWhiteSpace(TxtNomineeRel.Text) ? "Spouse" : TxtNomineeRel.Text.Trim(),
                     MobileNumber = TxtMobile.Text.Trim(),
                     AadhaarNumber = TxtAadhaar.Text.Trim(),
                     PanNumber = TxtPan.Text.Trim().ToUpperInvariant(),
@@ -263,6 +279,8 @@ public partial class CustomerMasterControl : UserControl
                 _selectedCustomer.FullName = TxtFullName.Text.Trim();
                 _selectedCustomer.NameTamil = TxtNameTamil.Text.Trim();
                 _selectedCustomer.GuardianName = TxtGuardian.Text.Trim();
+                _selectedCustomer.NomineeName = TxtNomineeName.Text.Trim();
+                _selectedCustomer.NomineeRelationship = string.IsNullOrWhiteSpace(TxtNomineeRel.Text) ? "Spouse" : TxtNomineeRel.Text.Trim();
                 _selectedCustomer.MobileNumber = TxtMobile.Text.Trim();
                 _selectedCustomer.AadhaarNumber = TxtAadhaar.Text.Trim();
                 _selectedCustomer.PanNumber = TxtPan.Text.Trim().ToUpperInvariant();

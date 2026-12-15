@@ -10,6 +10,22 @@ public static class DbInitializer
     {
         await context.Database.EnsureCreatedAsync();
 
+        // Ensure incremental schema additions exist on pre-existing PostgreSQL databases
+        if (string.Equals(context.Database.ProviderName, "Npgsql.EntityFrameworkCore.PostgreSQL", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                await context.Database.ExecuteSqlRawAsync(@"
+                    ALTER TABLE ""Customers"" ADD COLUMN IF NOT EXISTS ""NomineeName"" character varying(200);
+                    ALTER TABLE ""Customers"" ADD COLUMN IF NOT EXISTS ""NomineeRelationship"" character varying(50);
+                ");
+            }
+            catch
+            {
+                // Ignore if user lacks DDL ownership; installer script also applies these columns as postgres
+            }
+        }
+
         if (!await context.LedgerHeads.AnyAsync())
         {
             var heads = new List<LedgerHead>

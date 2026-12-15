@@ -431,6 +431,10 @@ public partial class NewLoanEntryControl : UserControl
         {
             _selectedCustomer = dlg.SelectedCustomer;
             TxtCustomerSearch.Text = $"{_selectedCustomer.Code} — {_selectedCustomer.FullName} ({_selectedCustomer.MobileNumber})";
+            TxtNominee.Text = _selectedCustomer.NomineeName?.Trim() ?? string.Empty;
+            TxtNomineeRel.Text = !string.IsNullOrWhiteSpace(_selectedCustomer.NomineeRelationship)
+                ? _selectedCustomer.NomineeRelationship.Trim()
+                : "Spouse";
             TxtCustomerError.Visibility = Visibility.Collapsed;
             ValidateInputs();
         }
@@ -632,6 +636,7 @@ public partial class NewLoanEntryControl : UserControl
         _selectedCustomer = null;
         TxtCustomerSearch.Text = "";
         TxtNominee.Text = "";
+        TxtNomineeRel.Text = "Spouse";
         TxtPhotoPath.Text = "";
         TxtOverrideReason.Text = "";
         TxtOverrideNotice.Visibility = Visibility.Collapsed;

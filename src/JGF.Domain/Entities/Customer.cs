@@ -66,6 +66,18 @@ public class Customer : AuditableEntity, ISoftDeletable
     }
 
     /// <summary>
+    /// Default nominee name for loans availed by this customer.
+    /// </summary>
+    [MaxLength(200)]
+    public string? NomineeName { get; set; }
+
+    /// <summary>
+    /// Relationship of the default nominee with the customer.
+    /// </summary>
+    [MaxLength(50)]
+    public string? NomineeRelationship { get; set; }
+
+    /// <summary>
     /// Gender of the customer.
     /// </summary>
     [Required]

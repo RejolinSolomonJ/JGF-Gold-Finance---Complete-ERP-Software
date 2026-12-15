@@ -16,6 +16,8 @@ public class CustomerConfiguration : IEntityTypeConfiguration<Customer>
         builder.Property(c => c.Name).IsRequired().HasMaxLength(200);
         builder.Property(c => c.NameTamil).HasMaxLength(200);
         builder.Property(c => c.FatherOrHusbandName).HasMaxLength(200);
+        builder.Property(c => c.NomineeName).HasMaxLength(200);
+        builder.Property(c => c.NomineeRelationship).HasMaxLength(50);
         builder.Property(c => c.Gender).IsRequired().HasConversion<string>().HasMaxLength(20);
         builder.Property(c => c.Phone).IsRequired().HasMaxLength(15);
         builder.Property(c => c.Phone2).HasMaxLength(15);

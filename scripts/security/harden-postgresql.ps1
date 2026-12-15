@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Hardens PostgreSQL for JGF Gold-Loan Finance Software in a 2-PC Production Environment.
 .DESCRIPTION
@@ -164,7 +164,17 @@ if ($psqlExe) {
         if ($dbExists -ne "1") {
             & $psqlExe -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE jgf_db OWNER jgf_app;" | Out-Null
         }
-        & $psqlExe -h 127.0.0.1 -U postgres -d jgf_db -c "GRANT ALL PRIVILEGES ON DATABASE jgf_db TO jgf_app, user_app; GRANT ALL ON SCHEMA public TO jgf_app, user_app; GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO jgf_app, user_app; GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO jgf_app, user_app;" | Out-Null
+        $dbSetupSqlPath = Join-Path $PSScriptRoot "setup_jgf_db_grants.sql"
+        $dbSetupSql = @"
+GRANT ALL PRIVILEGES ON DATABASE jgf_db TO jgf_app, user_app;
+GRANT ALL ON SCHEMA public TO jgf_app, user_app;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO jgf_app, user_app;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO jgf_app, user_app;
+ALTER TABLE IF EXISTS "Customers" ADD COLUMN IF NOT EXISTS "NomineeName" character varying(200);
+ALTER TABLE IF EXISTS "Customers" ADD COLUMN IF NOT EXISTS "NomineeRelationship" character varying(50);
+"@
+        [System.IO.File]::WriteAllText($dbSetupSqlPath, $dbSetupSql, [System.Text.UTF8Encoding]::new($false))
+        & $psqlExe -h 127.0.0.1 -U postgres -d jgf_db -f $dbSetupSqlPath | Out-Null
         Write-Host "[+] Database jgf_db and application roles provisioned successfully." -ForegroundColor Green
     }
     catch {

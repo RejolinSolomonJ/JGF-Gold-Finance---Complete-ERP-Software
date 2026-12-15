@@ -84,13 +84,29 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                    <TextBlock Text="Aadhaar Number (12 Digits):" Style="{StaticResource FieldLabelStyle}"/>
-                                    <TextBox x:Name="TxtAadhaar" MaxLength="12" TextChanged="OnAadhaarTextChanged" TabIndex="8"/>
-                                    <TextBlock x:Name="TxtAadhaarError" Text="Aadhaar must be 12 digits." Style="{StaticResource InlineErrorTextStyle}" Visibility="Collapsed"/>
+                                    <TextBlock Text="Nominee Name (*):" Style="{StaticResource FieldLabelStyle}"/>
+                                    <TextBox x:Name="TxtNomineeName" TextChanged="OnNomineeNameTextChanged" TabIndex="8"/>
+                                    <TextBlock x:Name="TxtNomineeError" Text="Nominee name is required." Style="{StaticResource InlineErrorTextStyle}" Visibility="Collapsed"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                    <TextBlock Text="Nominee Relationship:" Style="{StaticResource FieldLabelStyle}"/>
+                                    <TextBox x:Name="TxtNomineeRel" Text="Spouse" TabIndex="9"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Aadhaar Number (* 12 Digits):" Style="{StaticResource FieldLabelStyle}"/>
+                                    <TextBox x:Name="TxtAadhaar" MaxLength="12" TextChanged="OnAadhaarTextChanged" TabIndex="10"/>
+                                    <TextBlock x:Name="TxtAadhaarError" Text="Aadhaar number is required (12 digits)." Style="{StaticResource InlineErrorTextStyle}" Visibility="Collapsed"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Margin="4,0,0,0">
                                     <TextBlock Text="PAN Number (10 Chars):" Style="{StaticResource FieldLabelStyle}"/>
-                                    <TextBox x:Name="TxtPan" MaxLength="10" CharacterCasing="Upper" TextChanged="OnPanTextChanged" TabIndex="9"/>
+                                    <TextBox x:Name="TxtPan" MaxLength="10" CharacterCasing="Upper" TextChanged="OnPanTextChanged" TabIndex="11"/>
                                     <TextBlock x:Name="TxtPanError" Text="Invalid PAN (e.g. ABCDE1234F)." Style="{StaticResource InlineErrorTextStyle}" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Grid>
@@ -102,13 +118,13 @@
                                 <Border Width="150" Height="150" Background="{StaticResource SurfaceCardBrush}" BorderBrush="{StaticResource BorderMediumBrush}" BorderThickness="1" CornerRadius="4">
                                     <Image x:Name="ImgCustomerPhoto" Stretch="UniformToFill"/>
                                 </Border>
-                                <Button Content="📷 Webcam / Photo" Margin="0,10,0,0" Width="150" Height="36" Style="{StaticResource SecondaryButtonStyle}" Click="OnCapturePhotoClick" TabIndex="10" ToolTip="Take photo using webcam or choose image file"/>
+                                <Button Content="📷 Webcam / Photo" Margin="0,10,0,0" Width="150" Height="36" Style="{StaticResource SecondaryButtonStyle}" Click="OnCapturePhotoClick" TabIndex="12" ToolTip="Take photo using webcam or choose image file"/>
                             </StackPanel>
                         </Border>
                     </Grid>
 
                     <TextBlock Text="Address:" Style="{StaticResource FieldLabelStyle}" Margin="0,10,0,0"/>
-                    <TextBox x:Name="TxtAddress" Height="58" TextWrapping="Wrap" AcceptsReturn="True" TabIndex="11"/>
+                    <TextBox x:Name="TxtAddress" Height="58" TextWrapping="Wrap" AcceptsReturn="True" TabIndex="13"/>
 
                     <Grid Margin="0,10,0,0">
                         <Grid.ColumnDefinitions>
@@ -118,25 +134,25 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,8,0">
                             <TextBlock Text="City / Town:" Style="{StaticResource FieldLabelStyle}"/>
-                            <TextBox x:Name="TxtCity" Text="Chennai" TabIndex="12"/>
+                            <TextBox x:Name="TxtCity" Text="Chennai" TabIndex="14"/>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Margin="4,0,8,0">
                             <TextBlock Text="District:" Style="{StaticResource FieldLabelStyle}"/>
-                            <TextBox x:Name="TxtDistrict" Text="Chennai" TabIndex="13"/>
+                            <TextBox x:Name="TxtDistrict" Text="Chennai" TabIndex="15"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2" Margin="4,0,0,0">
                             <TextBlock Text="Pincode (6 Digits):" Style="{StaticResource FieldLabelStyle}"/>
-                            <TextBox x:Name="TxtPincode" MaxLength="6" TextChanged="OnPincodeTextChanged" TabIndex="14"/>
+                            <TextBox x:Name="TxtPincode" MaxLength="6" TextChanged="OnPincodeTextChanged" TabIndex="16"/>
                             <TextBlock x:Name="TxtPincodeError" Text="Pincode must be 6 digits." Style="{StaticResource InlineErrorTextStyle}" Visibility="Collapsed"/>
                         </StackPanel>
                     </Grid>
 
                     <!-- Actions -->
                     <DockPanel Margin="0,24,0,0">
-                        <Button x:Name="BtnDeleteCustomer" Content="Soft Delete" Width="110" Height="36" Style="{StaticResource DangerButtonStyle}" Click="OnDeleteCustomerClick" Visibility="Collapsed" TabIndex="15"/>
+                        <Button x:Name="BtnDeleteCustomer" Content="Soft Delete" Width="110" Height="36" Style="{StaticResource DangerButtonStyle}" Click="OnDeleteCustomerClick" Visibility="Collapsed" TabIndex="17"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Content="Clear Form" Width="110" Height="36" Style="{StaticResource SecondaryButtonStyle}" Click="OnNewCustomerClick" Margin="0,0,10,0" TabIndex="16"/>
-                            <Button x:Name="BtnSaveCustomer" Content="Save Customer" Width="160" Height="36" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveCustomerClick" TabIndex="17"/>
+                            <Button Content="Clear Form" Width="110" Height="36" Style="{StaticResource SecondaryButtonStyle}" Click="OnNewCustomerClick" Margin="0,0,10,0" TabIndex="18"/>
+                            <Button x:Name="BtnSaveCustomer" Content="Save Customer" Width="160" Height="36" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveCustomerClick" TabIndex="19"/>
                         </StackPanel>
                     </DockPanel>
                 </StackPanel>
