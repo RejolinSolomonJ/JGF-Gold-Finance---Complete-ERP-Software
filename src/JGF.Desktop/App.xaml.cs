@@ -166,22 +166,27 @@ public partial class App : System.Windows.Application
                         rawConnStr = "Host=localhost;Port=5432;Database=jgf_db;Username=jgf_app;SSL Mode=Prefer";
                     }
 
-                    // Guarantee Timeout=5 and Command Timeout=15 are present
+                    // Guarantee fast connection & command timeouts plus pooled LAN connections
                     var builder = new NpgsqlConnectionStringBuilder(rawConnStr)
                     {
                         Timeout = 5,
-                        CommandTimeout = 15
+                        CommandTimeout = 15,
+                        Pooling = true,
+                        MinPoolSize = 2,
+                        MaxPoolSize = 32,
+                        ConnectionIdleLifetime = 120,
+                        NoResetOnClose = true
                     };
                     var connStr = builder.ConnectionString;
 
-                    // Register IDbContextFactory for thread-safe, isolated, short-lived DbContexts
-                    services.AddDbContextFactory<JgfDbContext>(opts =>
+                    // Register pooled IDbContextFactory for zero-overhead DbContext reuse
+                    services.AddPooledDbContextFactory<JgfDbContext>(opts =>
                     {
                         opts.UseNpgsql(connStr, npgsqlOpts =>
                         {
                             npgsqlOpts.CommandTimeout(15);
                         });
-                    });
+                    }, poolSize: 64);
 
                     // Core Security & Auth
                     services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();

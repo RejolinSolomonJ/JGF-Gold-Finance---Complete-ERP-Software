@@ -18,6 +18,9 @@ public static class DbInitializer
                 await context.Database.ExecuteSqlRawAsync(@"
                     ALTER TABLE ""Customers"" ADD COLUMN IF NOT EXISTS ""NomineeName"" character varying(200);
                     ALTER TABLE ""Customers"" ADD COLUMN IF NOT EXISTS ""NomineeRelationship"" character varying(50);
+                    CREATE INDEX IF NOT EXISTS ""IX_Loans_PledgeDate"" ON ""Loans"" (""PledgeDate"");
+                    CREATE INDEX IF NOT EXISTS ""IX_Loans_Status_MaturityDate"" ON ""Loans"" (""Status"", ""MaturityDate"") WHERE ""IsDeleted"" = false;
+                    CREATE INDEX IF NOT EXISTS ""IX_Receipts_LoanId_Active"" ON ""Receipts"" (""LoanId"") WHERE ""IsDeleted"" = false;
                 ");
             }
             catch

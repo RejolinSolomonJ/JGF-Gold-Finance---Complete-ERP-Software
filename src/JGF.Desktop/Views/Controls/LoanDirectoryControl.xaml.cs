@@ -55,9 +55,31 @@ public partial class LoanDirectoryControl : UserControl
     private readonly IInterestCalculator _interestCalculator;
     private readonly User? _currentUser;
 
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static readonly SolidColorBrush ClosedBgBrush = CreateFrozenBrush(220, 252, 231);
+    private static readonly SolidColorBrush ClosedFgBrush = CreateFrozenBrush(22, 101, 52);
+    private static readonly SolidColorBrush OverdueBgBrush = CreateFrozenBrush(254, 226, 226);
+    private static readonly SolidColorBrush OverdueFgBrush = CreateFrozenBrush(153, 27, 27);
+    private static readonly SolidColorBrush PartPaidBgBrush = CreateFrozenBrush(254, 243, 199);
+    private static readonly SolidColorBrush PartPaidFgBrush = CreateFrozenBrush(180, 83, 9);
+    private static readonly SolidColorBrush AuctionBgBrush = CreateFrozenBrush(241, 245, 249);
+    private static readonly SolidColorBrush AuctionFgBrush = CreateFrozenBrush(71, 85, 105);
+    private static readonly SolidColorBrush ActiveBgBrush = CreateFrozenBrush(239, 246, 255);
+    private static readonly SolidColorBrush ActiveFgBrush = CreateFrozenBrush(30, 64, 175);
+
     private bool _isInitialized = false;
+    private bool _isSuppressingFilterEvents = false;
+    private readonly Debouncer _searchDebouncer = new(350);
+    private System.Threading.CancellationTokenSource? _loadCts;
     private List<LoanDirectoryItemViewModel> _allItems = new();
     private List<Scheme> _schemes = new();
+    private Dictionary<Guid, Scheme> _schemesById = new();
 
     public LoanDirectoryControl(
         IDbContextFactory<JgfDbContext> contextFactory,
@@ -100,6 +122,7 @@ public partial class LoanDirectoryControl : UserControl
         try
         {
             _schemes = await _schemeService.GetAllSchemesAsync();
+            _schemesById = _schemes.ToDictionary(s => s.Id);
             CmbSchemeFilter.Items.Clear();
             CmbSchemeFilter.Items.Add(new ComboBoxItem { Content = "All Schemes (அனைத்தும்)", Tag = null });
 
@@ -121,17 +144,18 @@ public partial class LoanDirectoryControl : UserControl
 
     public async Task LoadLoanDirectoryAsync()
     {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        _loadCts = new System.Threading.CancellationTokenSource();
+        var ct = _loadCts.Token;
+
         try
         {
-            await using var context = await _contextFactory.CreateDbContextAsync();
+            await using var context = await _contextFactory.CreateDbContextAsync(ct);
             var today = DateOnly.FromDateTime(DateTime.Today);
 
             var query = context.Loans
                 .AsNoTracking()
-                .Include(l => l.Customer)
-                .Include(l => l.Scheme)
-                .Include(l => l.Items).ThenInclude(i => i.JewelType)
-                .Include(l => l.Receipts)
                 .Where(l => !l.IsDeleted);
 
             // 1. Text Search Filter
@@ -185,22 +209,51 @@ public partial class LoanDirectoryControl : UserControl
                     break;
             }
 
+            // Project directly in SQL & cap screen rows at 500 to keep 10,000+ loan DBs instantaneous
             var loans = await query
                 .OrderByDescending(l => l.PledgeDate)
                 .ThenByDescending(l => l.LoanNumber)
-                .ToListAsync();
+                .Take(500)
+                .Select(l => new
+                {
+                    l.Id,
+                    l.LoanNumber,
+                    CustomerName = l.Customer.Name,
+                    CustomerCode = l.Customer.Code,
+                    CustomerPhone = l.Customer.Phone,
+                    l.PledgeDate,
+                    l.MaturityDate,
+                    l.ClosedDate,
+                    l.LastInterestPaidDate,
+                    l.SchemeId,
+                    SchemeName = l.Scheme != null ? l.Scheme.Name : string.Empty,
+                    SchemeRate = l.Scheme != null ? l.Scheme.InterestRatePerMonth : 1.5m,
+                    PenalRate = l.Scheme != null ? l.Scheme.PenalInterestRatePerMonth : 0.5m,
+                    MaxTenureMonths = l.Scheme != null ? l.Scheme.MaxTenureMonths : 12,
+                    GraceDaysAfterExpiry = l.Scheme != null ? l.Scheme.GraceDaysAfterExpiry : 7,
+                    MinimumInterestDays = l.Scheme != null ? l.Scheme.MinimumInterestDays : 30,
+                    l.NetWeight,
+                    l.LoanAmount,
+                    l.Status,
+                    l.PacketNumber,
+                    PrincipalPaid = l.Receipts.Where(r => !r.IsDeleted).Sum(r => (decimal?)r.PrincipalAmount) ?? 0m,
+                    Items = l.Items.Select(i => new
+                    {
+                        JewelName = i.JewelType != null ? i.JewelType.Name : "Item",
+                        i.Quantity,
+                        i.NetWeight
+                    }).ToList()
+                })
+                .AsSplitQuery()
+                .ToListAsync(ct);
 
-            // Transform into ViewModels
-            var viewModels = new List<LoanDirectoryItemViewModel>();
+            // Transform into ViewModels using pre-frozen brushes
+            var viewModels = new List<LoanDirectoryItemViewModel>(loans.Count);
             foreach (var loan in loans)
             {
-                var principalPaid = loan.Receipts
-                    .Where(r => !r.IsDeleted)
-                    .Sum(r => r.PrincipalAmount);
-
                 var remainingPrincipal = loan.Status == LoanStatus.Closed
                     ? 0m
-                    : Math.Max(0m, loan.LoanAmount - principalPaid);
+                    : Math.Max(0m, loan.LoanAmount - loan.PrincipalPaid);
 
                 var isOverdue = (loan.Status == LoanStatus.Active || loan.Status == LoanStatus.PartiallyPaid) && loan.MaturityDate < today;
 
@@ -211,36 +264,36 @@ public partial class LoanDirectoryControl : UserControl
                 if (loan.Status == LoanStatus.Closed)
                 {
                     statusText = "Closed (அடைப்பு)";
-                    bgBrush = new SolidColorBrush(Color.FromRgb(220, 252, 231)); // Light Green
-                    fgBrush = new SolidColorBrush(Color.FromRgb(22, 101, 52));   // Dark Green
+                    bgBrush = ClosedBgBrush;
+                    fgBrush = ClosedFgBrush;
                 }
                 else if (isOverdue)
                 {
                     statusText = "Overdue (தவணை தவறியவை)";
-                    bgBrush = new SolidColorBrush(Color.FromRgb(254, 226, 226)); // Light Red
-                    fgBrush = new SolidColorBrush(Color.FromRgb(153, 27, 27));   // Dark Red
+                    bgBrush = OverdueBgBrush;
+                    fgBrush = OverdueFgBrush;
                 }
                 else if (loan.Status == LoanStatus.PartiallyPaid)
                 {
                     statusText = "Partially Paid (பகுதி)";
-                    bgBrush = new SolidColorBrush(Color.FromRgb(254, 243, 199)); // Light Amber
-                    fgBrush = new SolidColorBrush(Color.FromRgb(180, 83, 9));    // Dark Amber
+                    bgBrush = PartPaidBgBrush;
+                    fgBrush = PartPaidFgBrush;
                 }
                 else if (loan.Status == LoanStatus.Auctioned)
                 {
                     statusText = "Auctioned (ஏலம்)";
-                    bgBrush = new SolidColorBrush(Color.FromRgb(241, 245, 249)); // Slate
-                    fgBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105));
+                    bgBrush = AuctionBgBrush;
+                    fgBrush = AuctionFgBrush;
                 }
                 else
                 {
                     statusText = "Active (நடப்பு)";
-                    bgBrush = new SolidColorBrush(Color.FromRgb(239, 246, 255)); // Light Blue
-                    fgBrush = new SolidColorBrush(Color.FromRgb(30, 64, 175));   // Dark Blue
+                    bgBrush = ActiveBgBrush;
+                    fgBrush = ActiveFgBrush;
                 }
 
-                var jewelDesc = loan.Items != null && loan.Items.Count > 0
-                    ? string.Join(", ", loan.Items.Select(i => $"{i.JewelType?.Name ?? "Item"} ({i.Quantity} pcs, {i.NetWeight:F3}g)"))
+                var jewelDesc = loan.Items.Count > 0
+                    ? string.Join(", ", loan.Items.Select(i => $"{i.JewelName} ({i.Quantity} pcs, {i.NetWeight:F3}g)"))
                     : $"{loan.NetWeight:F3}g Gold";
 
                 string closedOrLastPaid;
@@ -265,28 +318,27 @@ public partial class LoanDirectoryControl : UserControl
 
                 if (loan.Status == LoanStatus.Active || loan.Status == LoanStatus.PartiallyPaid)
                 {
-                    var scheme = loan.Scheme ?? new Scheme
-                    {
-                        InterestRatePerMonth = 1.5m,
-                        PenalInterestRatePerMonth = 0.5m,
-                        MaxTenureMonths = 12,
-                        GraceDaysAfterExpiry = 7,
-                        MinimumInterestDays = 30
-                    };
+                    monthlyInterest = Math.Round(remainingPrincipal * (loan.SchemeRate / 100m), 2, MidpointRounding.AwayFromZero);
 
-                    monthlyInterest = Math.Round(remainingPrincipal * (scheme.InterestRatePerMonth / 100m), 2, MidpointRounding.AwayFromZero);
-
-                    var calc = _interestCalculator.CalculateInterest(
-                        remainingPrincipal,
-                        scheme.InterestRatePerMonth,
-                        scheme.PenalInterestRatePerMonth,
-                        loan.PledgeDate,
-                        today,
-                        loan.LastInterestPaidDate,
-                        scheme.MaxTenureMonths,
-                        scheme.GraceDaysAfterExpiry,
-                        scheme.MinimumInterestDays,
-                        false);
+                    var calc = _schemesById.TryGetValue(loan.SchemeId, out var fullScheme)
+                        ? _interestCalculator.CalculateInterest(
+                            fullScheme,
+                            remainingPrincipal,
+                            loan.PledgeDate,
+                            today,
+                            loan.LastInterestPaidDate,
+                            false)
+                        : _interestCalculator.CalculateInterest(
+                            remainingPrincipal,
+                            loan.SchemeRate,
+                            loan.PenalRate,
+                            loan.PledgeDate,
+                            today,
+                            loan.LastInterestPaidDate,
+                            loan.MaxTenureMonths,
+                            loan.GraceDaysAfterExpiry,
+                            loan.MinimumInterestDays,
+                            false);
 
                     accruedInterest = calc.TotalInterest;
                     payToClose = remainingPrincipal + accruedInterest;
@@ -296,14 +348,14 @@ public partial class LoanDirectoryControl : UserControl
                 {
                     LoanId = loan.Id,
                     LoanNumber = loan.LoanNumber,
-                    CustomerDisplayName = $"{loan.Customer.FullName} ({loan.Customer.Code})",
-                    CustomerMobile = loan.Customer.MobileNumber,
+                    CustomerDisplayName = $"{loan.CustomerName} ({loan.CustomerCode})",
+                    CustomerMobile = loan.CustomerPhone,
                     PledgeDate = loan.PledgeDate,
                     MaturityDate = loan.MaturityDate,
-                    SchemeInfo = $"{loan.Scheme?.Name} ({loan.Scheme?.InterestRatePerMonth:F2}%)",
+                    SchemeInfo = $"{loan.SchemeName} ({loan.SchemeRate:F2}%)",
                     JewelDetails = jewelDesc,
                     DisbursedAmount = loan.LoanAmount,
-                    PrincipalPaid = principalPaid,
+                    PrincipalPaid = loan.PrincipalPaid,
                     RemainingPrincipal = remainingPrincipal,
                     MonthlyInterest = monthlyInterest,
                     AccruedInterest = accruedInterest,
@@ -322,64 +374,76 @@ public partial class LoanDirectoryControl : UserControl
             _allItems = viewModels;
             GridLoans.ItemsSource = _allItems;
 
-            // 5. Update KPI Stat Cards
-            var allLoansInDb = await context.Loans
+            // 5. Update KPI Stat Cards via projected scalar query (zero full entity/receipt hydration)
+            var kpiRows = await context.Loans
                 .AsNoTracking()
-                .Include(l => l.Receipts)
                 .Where(l => !l.IsDeleted)
-                .ToListAsync();
+                .Select(l => new
+                {
+                    l.Status,
+                    l.MaturityDate,
+                    l.LoanAmount,
+                    PrincipalPaid = l.Receipts.Where(r => !r.IsDeleted).Sum(r => (decimal?)r.PrincipalAmount) ?? 0m
+                })
+                .ToListAsync(ct);
 
-            var totalLoansCount = allLoansInDb.Count;
-            var totalDisbursedSum = allLoansInDb.Sum(l => l.LoanAmount);
+            var totalLoansCount = kpiRows.Count;
+            var totalDisbursedSum = kpiRows.Sum(l => l.LoanAmount);
 
-            var activeList = allLoansInDb.Where(l => l.Status == LoanStatus.Active).ToList();
-            var partPaidList = allLoansInDb.Where(l => l.Status == LoanStatus.PartiallyPaid).ToList();
-            var closedList = allLoansInDb.Where(l => l.Status == LoanStatus.Closed).ToList();
-            var overdueList = allLoansInDb.Where(l => (l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid) && l.MaturityDate < today).ToList();
+            int activeCount = 0, partPaidCount = 0, closedCount = 0, overdueCount = 0;
+            decimal activeBalSum = 0m, partPaidBalSum = 0m, partPrincipalPaidSum = 0m, closedDisbursedSum = 0m, overdueBalSum = 0m;
 
-            decimal activeBalSum = 0m;
-            foreach (var al in activeList)
+            foreach (var r in kpiRows)
             {
-                var paid = al.Receipts.Where(r => !r.IsDeleted).Sum(r => r.PrincipalAmount);
-                activeBalSum += Math.Max(0m, al.LoanAmount - paid);
-            }
+                var bal = Math.Max(0m, r.LoanAmount - r.PrincipalPaid);
+                if (r.Status == LoanStatus.Active)
+                {
+                    activeCount++;
+                    activeBalSum += bal;
+                }
+                else if (r.Status == LoanStatus.PartiallyPaid)
+                {
+                    partPaidCount++;
+                    partPrincipalPaidSum += r.PrincipalPaid;
+                    partPaidBalSum += bal;
+                }
+                else if (r.Status == LoanStatus.Closed)
+                {
+                    closedCount++;
+                    closedDisbursedSum += r.LoanAmount;
+                }
 
-            decimal partPaidBalSum = 0m;
-            decimal partPrincipalPaidSum = 0m;
-            foreach (var ppl in partPaidList)
-            {
-                var paid = ppl.Receipts.Where(r => !r.IsDeleted).Sum(r => r.PrincipalAmount);
-                partPrincipalPaidSum += paid;
-                partPaidBalSum += Math.Max(0m, ppl.LoanAmount - paid);
-            }
-
-            decimal closedDisbursedSum = closedList.Sum(l => l.LoanAmount);
-            decimal overdueBalSum = 0m;
-            foreach (var ol in overdueList)
-            {
-                var paid = ol.Receipts.Where(r => !r.IsDeleted).Sum(r => r.PrincipalAmount);
-                overdueBalSum += Math.Max(0m, ol.LoanAmount - paid);
+                if ((r.Status == LoanStatus.Active || r.Status == LoanStatus.PartiallyPaid) && r.MaturityDate < today)
+                {
+                    overdueCount++;
+                    overdueBalSum += bal;
+                }
             }
 
             // Update UI Cards
             TxtKpiTotalCount.Text = $"{totalLoansCount} Loans";
             TxtKpiTotalAmount.Text = ValidationHelper.FormatCurrency(totalDisbursedSum);
 
-            TxtKpiActiveCount.Text = $"{activeList.Count} Active";
+            TxtKpiActiveCount.Text = $"{activeCount} Active";
             TxtKpiActiveBalance.Text = $"Bal: {ValidationHelper.FormatCurrency(activeBalSum)}";
 
-            TxtKpiPartiallyPaidCount.Text = $"{partPaidList.Count} Part-Paid";
+            TxtKpiPartiallyPaidCount.Text = $"{partPaidCount} Part-Paid";
             TxtKpiPartPrincipalPaid.Text = $"Paid: {ValidationHelper.FormatCurrency(partPrincipalPaidSum)}";
 
-            TxtKpiClosedCount.Text = $"{closedList.Count} Closed";
+            TxtKpiClosedCount.Text = $"{closedCount} Closed";
             TxtKpiClosedAmount.Text = $"{ValidationHelper.FormatCurrency(closedDisbursedSum)} Settled";
 
-            TxtKpiOverdueCount.Text = $"{overdueList.Count} Overdue";
+            TxtKpiOverdueCount.Text = $"{overdueCount} Overdue";
             TxtKpiOverdueAmount.Text = $"Due: {ValidationHelper.FormatCurrency(overdueBalSum)}";
 
             // Footer and Summary
-            TxtTableSummary.Text = $"Showing {_allItems.Count} Loans (Filtered from {totalLoansCount} total)";
+            var capNote = _allItems.Count >= 500 ? " (Latest 500 shown — refine search for older)" : "";
+            TxtTableSummary.Text = $"Showing {_allItems.Count} Loans (of {totalLoansCount} total{capNote})";
             TxtFooterAggregate.Text = $"Visible Loans: {_allItems.Count} | Disbursed: {ValidationHelper.FormatCurrency(_allItems.Sum(i => i.DisbursedAmount))} | Balance Remaining: {ValidationHelper.FormatCurrency(_allItems.Sum(i => i.RemainingPrincipal))} | Closed: {_allItems.Count(i => i.IsClosed)}";
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by newer filter query
         }
         catch (Exception ex)
         {
@@ -396,9 +460,15 @@ public partial class LoanDirectoryControl : UserControl
         }
     }
 
+    private async void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_isInitialized || _isSuppressingFilterEvents) return;
+        await _searchDebouncer.RunAsync(async _ => await LoadLoanDirectoryAsync());
+    }
+
     private async void OnFilterChanged(object? sender, EventArgs e)
     {
-        if (!_isInitialized) return;
+        if (!_isInitialized || _isSuppressingFilterEvents) return;
         await LoadLoanDirectoryAsync();
     }
 
@@ -409,11 +479,19 @@ public partial class LoanDirectoryControl : UserControl
 
     private async void OnResetFilterClick(object sender, RoutedEventArgs e)
     {
-        TxtSearchQuery.Text = string.Empty;
-        CmbStatusFilter.SelectedIndex = 0;
-        if (CmbSchemeFilter.Items.Count > 0) CmbSchemeFilter.SelectedIndex = 0;
-        DpFromDate.SelectedDate = null;
-        DpToDate.SelectedDate = null;
+        _isSuppressingFilterEvents = true;
+        try
+        {
+            TxtSearchQuery.Text = string.Empty;
+            CmbStatusFilter.SelectedIndex = 0;
+            if (CmbSchemeFilter.Items.Count > 0) CmbSchemeFilter.SelectedIndex = 0;
+            DpFromDate.SelectedDate = null;
+            DpToDate.SelectedDate = null;
+        }
+        finally
+        {
+            _isSuppressingFilterEvents = false;
+        }
         await LoadLoanDirectoryAsync();
     }
 
@@ -427,7 +505,7 @@ public partial class LoanDirectoryControl : UserControl
                 var receiptControl = new LoanReceiptControl(
                     _loanService,
                     _receiptService,
-                    new StandardInterestCalculator(),
+                    _interestCalculator,
                     _currentUser);
                 win.MainContentArea.Content = receiptControl;
                 _ = receiptControl.LoadLoanAsync(item.LoanNumber);

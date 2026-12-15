@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Production Backup and Test Restore Drill for JGF Jewel Gold Finance.
 .DESCRIPTION

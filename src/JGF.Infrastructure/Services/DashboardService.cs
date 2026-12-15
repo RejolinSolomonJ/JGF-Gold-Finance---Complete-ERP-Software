@@ -33,18 +33,15 @@ public class DashboardService : DbServiceBase, IDashboardService
         var today = DateOnly.FromDateTime(DateTime.Today);
         var firstDayOfMonth = new DateOnly(today.Year, today.Month, 1);
 
-        // 1. Current Cash Balance (Head 1001)
+        // 1. Current Cash Balance (Head 1001) — aggregated directly in SQL
         var headCash = await context.LedgerHeads.AsNoTracking().FirstOrDefaultAsync(l => l.Code == "1001", ct);
         decimal currentCash = headCash?.OpeningBalance ?? 0m;
         if (headCash != null)
         {
-            var cashLines = await context.VoucherLines
+            currentCash += await context.VoucherLines
                 .AsNoTracking()
                 .Where(vl => vl.LedgerHeadId == headCash.Id && vl.Voucher.IsPosted)
-                .Select(vl => new { vl.DebitAmount, vl.CreditAmount })
-                .ToListAsync(ct);
-
-            currentCash += cashLines.Sum(l => l.DebitAmount - l.CreditAmount);
+                .SumAsync(vl => (decimal?)(vl.DebitAmount - vl.CreditAmount), ct) ?? 0m;
         }
 
         // 2. Loans Issued Today & This Month (Single scan on current month)
@@ -61,11 +58,22 @@ public class DashboardService : DbServiceBase, IDashboardService
         int loansIssuedThisMonthCount = recentMonthLoans.Count;
         decimal loansIssuedThisMonthAmount = recentMonthLoans.Sum(l => l.LoanAmount);
 
-        // 3. Collections Today
-        var receiptsTodayQuery = context.Receipts.AsNoTracking().Where(r => r.ReceiptDate == today);
-        decimal collectionsTodayTotal = await receiptsTodayQuery.SumAsync(r => (decimal?)r.TotalAmount, ct) ?? 0m;
-        decimal collectionsTodayPrincipal = await receiptsTodayQuery.SumAsync(r => (decimal?)r.PrincipalAmount, ct) ?? 0m;
-        decimal collectionsTodayInterest = await receiptsTodayQuery.SumAsync(r => (decimal?)(r.InterestAmount + r.PenalInterestAmount), ct) ?? 0m;
+        // 3. Collections Today (Single consolidated aggregate query)
+        var collectionsTodayAgg = await context.Receipts
+            .AsNoTracking()
+            .Where(r => r.ReceiptDate == today)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Total = g.Sum(r => r.TotalAmount),
+                Principal = g.Sum(r => r.PrincipalAmount),
+                Interest = g.Sum(r => r.InterestAmount + r.PenalInterestAmount)
+            })
+            .FirstOrDefaultAsync(ct);
+
+        decimal collectionsTodayTotal = collectionsTodayAgg?.Total ?? 0m;
+        decimal collectionsTodayPrincipal = collectionsTodayAgg?.Principal ?? 0m;
+        decimal collectionsTodayInterest = collectionsTodayAgg?.Interest ?? 0m;
 
         // 4. Active Loans & Outstanding Principal & Custody Split (Single Consolidated Scan)
         var activeLoans = await context.Loans
@@ -96,11 +104,18 @@ public class DashboardService : DbServiceBase, IDashboardService
 
         decimal shopLockerWeight = Math.Max(0m, totalNetWeight - bankCustodyWeight);
 
-        // 5. Bank Repledge Exposure & Upcoming Dues
+        // 5. Bank Repledge Exposure & Upcoming Dues (Projected, zero full entity hydration)
         var activeBankPledges = await context.BankPledges
             .AsNoTracking()
-            .Include(bp => bp.Bank)
             .Where(bp => bp.Status == BankPledgeStatus.Active || bp.Status == BankPledgeStatus.PartiallyReleased)
+            .Select(bp => new
+            {
+                bp.Id,
+                bp.PledgeNumber,
+                BankName = bp.Bank != null ? bp.Bank.Name : "Bank",
+                bp.MaturityDate,
+                bp.DisbursedAmount
+            })
             .ToListAsync(ct);
 
         decimal bankRepledgeTotalExposure = activeBankPledges.Sum(bp => bp.DisbursedAmount);
@@ -116,7 +131,7 @@ public class DashboardService : DbServiceBase, IDashboardService
                 upcomingDues.Add(new BankUpcomingDueDto(
                     bp.Id,
                     bp.PledgeNumber,
-                    bp.Bank?.Name ?? "Bank",
+                    bp.BankName,
                     mDate,
                     bp.DisbursedAmount,
                     daysRemaining

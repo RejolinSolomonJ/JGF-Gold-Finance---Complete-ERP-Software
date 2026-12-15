@@ -94,6 +94,7 @@ public partial class CustomerMasterControl : UserControl
                     var bmp = new BitmapImage();
                     bmp.BeginInit();
                     bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth = 240;
                     bmp.UriSource = new Uri(c.PhotoPath);
                     bmp.EndInit();
                     bmp.Freeze();

@@ -40,6 +40,8 @@ public class LoanConfiguration : IEntityTypeConfiguration<Loan>
         builder.HasIndex(l => l.LoanNumber).IsUnique().HasDatabaseName("IX_Loans_LoanNumber");
         builder.HasIndex(l => l.CustomerId).HasDatabaseName("IX_Loans_CustomerId");
         builder.HasIndex(l => l.Status).HasDatabaseName("IX_Loans_Status");
+        builder.HasIndex(l => l.PledgeDate).HasDatabaseName("IX_Loans_PledgeDate");
+        builder.HasIndex(l => new { l.Status, l.MaturityDate }).HasDatabaseName("IX_Loans_Status_MaturityDate");
 
         builder.HasOne(l => l.Customer)
             .WithMany(c => c.Loans)

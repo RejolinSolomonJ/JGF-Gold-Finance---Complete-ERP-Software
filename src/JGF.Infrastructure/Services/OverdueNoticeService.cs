@@ -59,13 +59,14 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
         var activeLoans = await context.Loans
             .AsNoTracking()
             .Include(l => l.Customer)
-            .Include(l => l.Scheme)
+            .Include(l => l.Scheme).ThenInclude(s => s.Slabs)
             .Include(l => l.Items)
             .Include(l => l.Notices)
             .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid)
+            .AsSplitQuery()
             .ToListAsync(ct);
 
-        var list = new List<OverdueLoanSummaryDto>();
+        var list = new List<OverdueLoanSummaryDto>(activeLoans.Count);
 
         foreach (var loan in activeLoans)
         {
@@ -73,18 +74,25 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
             var elapsedDays = today.DayNumber - loan.PledgeDate.DayNumber;
             var elapsedMonths = (int)Math.Floor(elapsedDays / 30.0);
 
-            var calc = _calculator.CalculateInterest(
-                loan.LoanAmount,
-                loan.Scheme?.InterestRatePerMonth ?? 1.50m,
-                loan.Scheme?.PenalInterestRatePerMonth ?? 0.50m,
-                loan.PledgeDate,
-                today,
-                loan.LastInterestPaidDate,
-                loan.Scheme?.MaxTenureMonths ?? 12,
-                loan.Scheme?.GraceDaysAfterExpiry ?? 7,
-                loan.Scheme?.MinimumInterestDays ?? 30,
-                roundUpToNextMonth: false
-            );
+            var calc = loan.Scheme != null
+                ? _calculator.CalculateInterest(
+                    loan.Scheme,
+                    loan.LoanAmount,
+                    loan.PledgeDate,
+                    today,
+                    loan.LastInterestPaidDate,
+                    roundUpToNextMonth: false)
+                : _calculator.CalculateInterest(
+                    loan.LoanAmount,
+                    1.50m,
+                    0.50m,
+                    loan.PledgeDate,
+                    today,
+                    loan.LastInterestPaidDate,
+                    12,
+                    7,
+                    30,
+                    roundUpToNextMonth: false);
 
             // Re-value gold at current daily market rate
             var currentGoldVal = loan.NetWeight * currentRate22K;

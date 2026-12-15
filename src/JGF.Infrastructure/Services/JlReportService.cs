@@ -63,6 +63,11 @@ public class JlReportService : IJlReportService
                                      (l.PacketNumber != null && l.PacketNumber.ToLower().Contains(st)));
         }
 
+        var schemesById = await _context.Schemes
+            .AsNoTracking()
+            .Include(s => s.Slabs)
+            .ToDictionaryAsync(s => s.Id, ct);
+
         // Server-side paging / screen limit: no screen may load an unbounded table (Requirement 4)
         var loans = await query
             .OrderBy(l => l.PledgeDate)
@@ -74,6 +79,7 @@ public class JlReportService : IJlReportService
                 l.LoanNumber,
                 l.PledgeDate,
                 l.MaturityDate,
+                l.SchemeId,
                 CustomerName = l.Customer.Name,
                 CustomerMobile = l.Customer.Phone,
                 SchemeName = l.Scheme.Name,
@@ -119,17 +125,24 @@ public class JlReportService : IJlReportService
             var calcFrom = l.LastInterestPaidDate ?? l.PledgeDate;
             var daysElapsed = Math.Max(0, (today.ToDateTime(TimeOnly.MinValue) - calcFrom.ToDateTime(TimeOnly.MinValue)).Days);
 
-            // Compute accrued interest
-            var calcResult = _interestCalculator.CalculateInterest(
-                principalBalance,
-                l.InterestRatePerMonth,
-                l.PenalInterestRatePerMonth,
-                l.PledgeDate,
-                today,
-                l.LastInterestPaidDate,
-                l.TenureMonths,
-                l.GracePeriodDays,
-                l.MinimumInterestDays);
+            // Compute accrued interest honoring Compound and Amount-Slab schemes
+            var calcResult = schemesById.TryGetValue(l.SchemeId, out var fullScheme)
+                ? _interestCalculator.CalculateInterest(
+                    fullScheme,
+                    principalBalance,
+                    l.PledgeDate,
+                    today,
+                    l.LastInterestPaidDate)
+                : _interestCalculator.CalculateInterest(
+                    principalBalance,
+                    l.InterestRatePerMonth,
+                    l.PenalInterestRatePerMonth,
+                    l.PledgeDate,
+                    today,
+                    l.LastInterestPaidDate,
+                    l.TenureMonths,
+                    l.GracePeriodDays,
+                    l.MinimumInterestDays);
 
             var accruedInterest = calcResult.TotalInterest;
             var isOverdue = today > l.MaturityDate;
@@ -178,54 +191,77 @@ public class JlReportService : IJlReportService
 
     public async Task<LoanSummaryReportDto> GetLoanSummaryReportAsync(JlReportFilterDto filter, CancellationToken ct = default)
     {
-        var query = _context.Loans
-            .AsNoTracking()
-            .Include(l => l.Scheme)
-            .Include(l => l.Receipts)
-            .AsQueryable();
+        var loanQuery = _context.Loans.AsNoTracking().AsQueryable();
 
         if (filter.FromDate.HasValue)
-            query = query.Where(l => l.PledgeDate >= filter.FromDate.Value);
+            loanQuery = loanQuery.Where(l => l.PledgeDate >= filter.FromDate.Value);
         if (filter.ToDate.HasValue)
-            query = query.Where(l => l.PledgeDate <= filter.ToDate.Value);
+            loanQuery = loanQuery.Where(l => l.PledgeDate <= filter.ToDate.Value);
         if (filter.SchemeId.HasValue)
-            query = query.Where(l => l.SchemeId == filter.SchemeId.Value);
+            loanQuery = loanQuery.Where(l => l.SchemeId == filter.SchemeId.Value);
 
-        var loans = await query.ToListAsync(ct);
+        // Database-side GroupBy aggregations avoid hydrating 50,000+ Loan & Receipt graphs into memory
+        var schemeLoanAggs = await loanQuery
+            .GroupBy(l => l.SchemeId)
+            .Select(g => new
+            {
+                SchemeId = g.Key,
+                TotalCount = g.Count(),
+                ActiveCount = g.Count(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid),
+                ClosedCount = g.Count(l => l.Status == LoanStatus.Closed),
+                Disbursed = g.Sum(l => l.LoanAmount),
+                ActiveLoanAmount = g.Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid).Sum(l => l.LoanAmount),
+                GrossWt = g.Sum(l => l.GrossWeight),
+                NetWt = g.Sum(l => l.NetWeight)
+            })
+            .ToDictionaryAsync(a => a.SchemeId, ct);
+
+        var receiptQuery = _context.Receipts.AsNoTracking().AsQueryable();
+        if (filter.FromDate.HasValue)
+            receiptQuery = receiptQuery.Where(r => r.Loan.PledgeDate >= filter.FromDate.Value);
+        if (filter.ToDate.HasValue)
+            receiptQuery = receiptQuery.Where(r => r.Loan.PledgeDate <= filter.ToDate.Value);
+        if (filter.SchemeId.HasValue)
+            receiptQuery = receiptQuery.Where(r => r.Loan.SchemeId == filter.SchemeId.Value);
+
+        var schemeReceiptAggs = await receiptQuery
+            .GroupBy(r => r.Loan.SchemeId)
+            .Select(g => new
+            {
+                SchemeId = g.Key,
+                PrincipalCollected = g.Sum(r => r.PrincipalAmount),
+                ActivePrincipalCollected = g.Where(r => r.Loan.Status == LoanStatus.Active || r.Loan.Status == LoanStatus.PartiallyPaid).Sum(r => r.PrincipalAmount),
+                InterestCollected = g.Sum(r => r.InterestAmount + r.PenalInterestAmount)
+            })
+            .ToDictionaryAsync(a => a.SchemeId, ct);
+
         var schemes = await _context.Schemes.AsNoTracking().OrderBy(s => s.Code).ToListAsync(ct);
 
         var summaryItems = new List<LoanSummaryItemDto>();
 
         foreach (var sc in schemes)
         {
-            var scLoans = loans.Where(l => l.SchemeId == sc.Id).ToList();
-            if (scLoans.Count == 0 && filter.SchemeId.HasValue) continue;
+            schemeLoanAggs.TryGetValue(sc.Id, out var la);
+            schemeReceiptAggs.TryGetValue(sc.Id, out var ra);
 
-            var active = scLoans.Count(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid);
-            var closed = scLoans.Count(l => l.Status == LoanStatus.Closed);
-            var disbursed = scLoans.Sum(l => l.LoanAmount);
-            var principalCollected = scLoans.SelectMany(l => l.Receipts).Sum(r => r.PrincipalAmount);
-            var interestCollected = scLoans.SelectMany(l => l.Receipts).Sum(r => r.InterestAmount + r.PenalInterestAmount);
-            var grossWt = scLoans.Sum(l => l.GrossWeight);
-            var netWt = scLoans.Sum(l => l.NetWeight);
+            var totalCount = la?.TotalCount ?? 0;
+            if (totalCount == 0 && filter.SchemeId.HasValue) continue;
 
-            // Active outstanding principal
-            var activeLoans = scLoans.Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid).ToList();
-            var outstanding = activeLoans.Sum(l => l.LoanAmount - l.Receipts.Sum(r => r.PrincipalAmount));
+            var outstanding = (la?.ActiveLoanAmount ?? 0m) - (ra?.ActivePrincipalCollected ?? 0m);
 
             summaryItems.Add(new LoanSummaryItemDto(
                 sc.Id,
                 sc.Code,
                 sc.Name,
-                scLoans.Count,
-                active,
-                closed,
-                disbursed,
-                principalCollected,
+                totalCount,
+                la?.ActiveCount ?? 0,
+                la?.ClosedCount ?? 0,
+                la?.Disbursed ?? 0m,
+                ra?.PrincipalCollected ?? 0m,
                 outstanding,
-                grossWt,
-                netWt,
-                interestCollected
+                la?.GrossWt ?? 0m,
+                la?.NetWt ?? 0m,
+                ra?.InterestCollected ?? 0m
             ));
         }
 
