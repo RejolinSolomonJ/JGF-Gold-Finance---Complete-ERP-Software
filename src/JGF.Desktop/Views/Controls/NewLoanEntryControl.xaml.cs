@@ -375,8 +375,8 @@ public partial class NewLoanEntryControl : UserControl
 
         decimal.TryParse(TxtLoanAmount.Text, out var loanAmt);
 
-        // Only set default loan amount on initial load when loan amount is zero
-        if (loanAmt <= 0 && maxEligible > 0 && !_isProgrammaticAmountChange && TxtLoanAmount.Text == "0.00")
+        // Only set default loan amount on initial load when loan amount is zero and user is not typing
+        if (loanAmt <= 0 && maxEligible > 0 && !_isProgrammaticAmountChange && TxtLoanAmount.Text == "0.00" && !TxtLoanAmount.IsKeyboardFocusWithin)
         {
             _isProgrammaticAmountChange = true;
             TxtLoanAmount.Text = maxEligible.ToString("F2");
@@ -404,6 +404,23 @@ public partial class NewLoanEntryControl : UserControl
     {
         if (_isProgrammaticAmountChange) return;
         RecalculateTotals();
+    }
+
+    private void OnLoanAmountGotFocus(object sender, System.Windows.Input.KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is TextBox tb)
+        {
+            tb.SelectAll();
+        }
+    }
+
+    private void OnLoanAmountPreviewMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is TextBox tb && !tb.IsKeyboardFocusWithin)
+        {
+            tb.Focus();
+            e.Handled = true;
+        }
     }
 
     private void OnPickCustomerClick(object sender, RoutedEventArgs e)
@@ -497,26 +514,7 @@ public partial class NewLoanEntryControl : UserControl
             isValid = false;
         }
 
-        var totalValue = Items.Sum(i => i.AppraisedValue);
-        var ltvPercent = _selectedScheme?.MaxLtvPercentage ?? 75.00m;
-        var maxEligible = Math.Round(totalValue * (ltvPercent / 100m), 2);
-
-        if (loanAmount > maxEligible)
-        {
-            if (string.IsNullOrWhiteSpace(TxtOverrideReason.Text))
-            {
-                TxtOverrideError.Visibility = Visibility.Visible;
-                isValid = false;
-            }
-            else
-            {
-                TxtOverrideError.Visibility = Visibility.Collapsed;
-            }
-        }
-        else
-        {
-            TxtOverrideError.Visibility = Visibility.Collapsed;
-        }
+        TxtOverrideError.Visibility = Visibility.Collapsed;
 
         // Keep button enabled so user can click it to see validation feedback if anything is missing
         BtnIssueLoan.IsEnabled = true;
@@ -549,17 +547,6 @@ public partial class NewLoanEntryControl : UserControl
         if (totalNet <= 0)
         {
             MessageBox.Show("Total net gold weight must be greater than zero.", "Validation Error", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        var totalValue = Items.Sum(i => i.AppraisedValue);
-        var maxEligible = Math.Round(totalValue * ((_selectedScheme.MaxLtvPercentage) / 100m), 2);
-
-        if (loanAmount > maxEligible && string.IsNullOrWhiteSpace(TxtOverrideReason.Text))
-        {
-            MessageBox.Show($"Loan amount {ValidationHelper.FormatCurrency(loanAmount)} exceeds scheme limit {ValidationHelper.FormatCurrency(maxEligible)}!\nAn Owner override reason is required.",
-                "Override Reason Required", MessageBoxButton.OK, MessageBoxImage.Warning);
-            TxtOverrideReason.Focus();
             return;
         }
 

@@ -106,18 +106,10 @@ public class LoanService : DbServiceBase, ILoanService
         decimal totalNet = dto.Items.Sum(i => i.NetWeight);
         decimal totalAppraisedValue = dto.Items.Sum(i => i.AppraisedValue);
 
-        // Max eligible LTV check
-        var maxEligible = Math.Round(totalAppraisedValue * (scheme.MaxLtvPercentage / 100m), 2);
-        if (dto.LoanAmount > maxEligible)
+        // Validate positive loan amount (manual amounts above scheme MaxLtvPercentage are allowed)
+        if (dto.LoanAmount <= 0)
         {
-            if (dto.UserRole != UserRole.Owner)
-            {
-                throw new InvalidOperationException($"Loan amount ₹{dto.LoanAmount:N2} exceeds scheme LTV limit (Max ₹{maxEligible:N2}). Owner authorization required.");
-            }
-            if (string.IsNullOrWhiteSpace(dto.OwnerOverrideReason))
-            {
-                throw new InvalidOperationException("Owner override reason is mandatory when exceeding scheme LTV limit.");
-            }
+            throw new ArgumentException("Loan amount must be greater than zero.");
         }
 
         var strategy = context.Database.CreateExecutionStrategy();
