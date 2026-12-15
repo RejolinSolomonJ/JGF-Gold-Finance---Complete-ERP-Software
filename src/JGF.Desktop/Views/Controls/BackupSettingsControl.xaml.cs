@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using JGF.Application.Services;
+using JGF.Desktop.Common;
 using Microsoft.Win32;
 
 namespace JGF.Desktop.Views.Controls;
@@ -96,12 +97,21 @@ public partial class BackupSettingsControl : UserControl
         }
     }
 
+    private string? ResolveBackupPassphrase()
+    {
+        if (ChkUseAutoVaultKey.IsChecked == true)
+        {
+            return SecretProtectionHelper.GetOrCreateAutoBackupPassphrase();
+        }
+        return string.IsNullOrWhiteSpace(TxtKey.Password) ? null : TxtKey.Password;
+    }
+
     private async void OnRunBackupClick(object sender, RoutedEventArgs e)
     {
-        var key = TxtKey.Password;
+        var key = ResolveBackupPassphrase();
         if (string.IsNullOrWhiteSpace(key))
         {
-            MessageBox.Show("Please enter an encryption passphrase to encrypt your database snapshot.", "Passphrase Required", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show("Please enter an encryption passphrase (or check 'Use This PC's Automatic Vault Key').", "Passphrase Required", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -163,10 +173,10 @@ public partial class BackupSettingsControl : UserControl
             return;
         }
 
-        var key = TxtKey.Password;
+        var key = ResolveBackupPassphrase();
         if (string.IsNullOrWhiteSpace(key))
         {
-            MessageBox.Show("Enter the encryption passphrase used when creating this backup.", "Passphrase Required", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show("Enter the encryption passphrase used when creating this backup (or check Automatic Vault Key for auto-backups created on this PC).", "Passphrase Required", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -177,7 +187,43 @@ public partial class BackupSettingsControl : UserControl
         }
         else
         {
-            MessageBox.Show("Test restore failed. Check database logs.", "Restore Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("Test restore failed. Verify the passphrase and ensure 'jgf_test_db' exists on PostgreSQL.", "Restore Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private async void OnRestoreLiveClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(TxtRestoreFile.Text))
+        {
+            MessageBox.Show("Select an encrypted backup file to restore.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var key = ResolveBackupPassphrase();
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            MessageBox.Show("Enter the encryption passphrase used when creating this backup.", "Passphrase Required", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            "⚠️ WARNING: This will overwrite your active 'jgf_db' live database with the selected backup snapshot.\n\n" +
+            "All data entered AFTER this backup timestamp will be replaced. Proceed only for disaster recovery or fresh-PC migration.\n\n" +
+            "Do you want to restore to the live database now?",
+            "Confirm Live Database Restore",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
+        var success = await _backupService.RestoreBackupAsync(TxtRestoreFile.Text, key, "jgf_db");
+        if (success)
+        {
+            MessageBox.Show("Live database restored successfully!\nPlease restart the JGF application to reload all cached data cleanly.", "Live Restore Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else
+        {
+            MessageBox.Show("Live restore failed. Verify your passphrase and PostgreSQL connection, and ensure the test restore works first.", "Restore Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 }

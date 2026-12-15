@@ -11,6 +11,7 @@ using JGF.Application.Repledge;
 using JGF.Application.Security;
 using JGF.Application.Services;
 using JGF.Application.Updates;
+using JGF.Desktop.Common;
 using JGF.Desktop.Views.Controls;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
@@ -32,7 +33,11 @@ public partial class MainWindow : Window
     private DateTime _lastActivityUtc = DateTime.UtcNow;
     private readonly System.Windows.Threading.DispatcherTimer _inactivityTimer = new();
     private readonly System.Windows.Threading.DispatcherTimer _clockTimer = new();
+    private readonly System.Windows.Threading.DispatcherTimer _autoBackupTimer = new();
     private bool _isScreenLocked;
+    private int _autoBackupRunning;
+    private bool _isClosingWithBackup;
+    private bool _closeBackupCompleted;
 
     public MainWindow(IServiceProvider services, IPermissionService permissionService)
     {
@@ -46,6 +51,7 @@ public partial class MainWindow : Window
         _clockTimer.Start();
 
         Loaded += async (s, e) => await InitializeAsync();
+        Closing += OnMainWindowClosing;
 
         // In-app Security Screen Lock Setup
         PreviewMouseMove += (s, e) => ResetInactivity();
@@ -55,6 +61,11 @@ public partial class MainWindow : Window
         _inactivityTimer.Interval = TimeSpan.FromSeconds(30);
         _inactivityTimer.Tick += OnInactivityTick;
         _inactivityTimer.Start();
+
+        var config = _services.GetRequiredService<IConfiguration>();
+        var intervalMinutes = Math.Clamp(config.GetValue("Backup:AutoIntervalMinutes", 30), 5, 1440);
+        _autoBackupTimer.Interval = TimeSpan.FromMinutes(intervalMinutes);
+        _autoBackupTimer.Tick += async (s, e) => await RunAutoBackupAsync();
     }
 
     private void ResetInactivity()
@@ -321,6 +332,12 @@ public partial class MainWindow : Window
         MenuAccounts.Visibility = _permissionService.HasPermission(user.Role, Permission.ViewAccounts) ? Visibility.Visible : Visibility.Collapsed;
         MenuSettings.Visibility = (user.Role == UserRole.Owner || user.Role == UserRole.Manager) ? Visibility.Visible : Visibility.Collapsed;
         MenuSafeUpdate.Visibility = (user.Role == UserRole.Owner || user.Role == UserRole.Manager) ? Visibility.Visible : Visibility.Collapsed;
+
+        // Start automatic periodic backup timer once authenticated
+        if (!_autoBackupTimer.IsEnabled)
+        {
+            _autoBackupTimer.Start();
+        }
 
         // Check recent backup warning in background safely
         Task.Run(async () => await CheckBackupStatusAsync());
@@ -592,6 +609,83 @@ public partial class MainWindow : Window
     });
 
     private void OnExitClick(object sender, RoutedEventArgs e) => Close();
+
+    private async Task RunAutoBackupAsync(CancellationToken ct = default)
+    {
+        if (_currentUser == null || System.Threading.Interlocked.Exchange(ref _autoBackupRunning, 1) == 1)
+            return;
+
+        try
+        {
+            var passphrase = SecretProtectionHelper.GetOrCreateAutoBackupPassphrase();
+            var userId = _currentUser.Id;
+            var result = await Task.Run(async () =>
+            {
+                using var scope = _services.CreateScope();
+                var backupService = scope.ServiceProvider.GetRequiredService<IBackupService>();
+                return await backupService.CreateBackupAsync(passphrase, BackupType.Scheduled, userId, ct);
+            }, ct);
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (result.Success)
+                {
+                    TxtBackupWarning.Text = $"Auto-Backup: {DateTime.Now:hh:mm tt}";
+                    TxtBackupWarning.Foreground = System.Windows.Media.Brushes.DarkGreen;
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Automatic background backup failed.");
+        }
+        finally
+        {
+            System.Threading.Interlocked.Exchange(ref _autoBackupRunning, 0);
+        }
+    }
+
+    private async void OnMainWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_currentUser == null || _closeBackupCompleted)
+        {
+            _autoBackupTimer.Stop();
+            return;
+        }
+
+        var config = _services.GetRequiredService<IConfiguration>();
+        if (!config.GetValue("Backup:BackupOnClose", true))
+        {
+            _autoBackupTimer.Stop();
+            return;
+        }
+
+        e.Cancel = true;
+        if (_isClosingWithBackup) return;
+        _isClosingWithBackup = true;
+        _autoBackupTimer.Stop();
+
+        try
+        {
+            if (TxtBackupWarning != null)
+            {
+                TxtBackupWarning.Text = "Saving automatic backup before closing...";
+                TxtBackupWarning.Foreground = System.Windows.Media.Brushes.DarkBlue;
+            }
+
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await RunAutoBackupAsync(cts.Token);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "On-close backup did not complete cleanly.");
+        }
+        finally
+        {
+            _closeBackupCompleted = true;
+            await Dispatcher.InvokeAsync(Close);
+        }
+    }
 
     private void OnLinInfotechLinkClick(object sender, MouseButtonEventArgs e)
     {

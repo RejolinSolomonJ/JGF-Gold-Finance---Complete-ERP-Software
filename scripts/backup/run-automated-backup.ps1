@@ -42,7 +42,7 @@ if (-not $pgDumpPath -or -not (Test-Path $pgDumpPath)) {
 }
 
 # Execute pg_dump
-$env:PGPASSWORD = $env:PGPASSWORD ?? "postgres"
+if (-not $env:PGPASSWORD) { $env:PGPASSWORD = "postgres" }
 & $pgDumpPath -h localhost -p 5432 -U $Username -F c -b -v -f $backupFile $Database 2>&1 | Out-File (Join-Path $BackupDir "last_pg_dump.log")
 
 if (Test-Path $backupFile) {

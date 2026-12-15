@@ -17,7 +17,8 @@
                     <Separator Margin="0,0,0,10"/>
 
                     <TextBlock Text="Encryption Master Passphrase (* Owner Held):" FontWeight="SemiBold" Foreground="#334155"/>
-                    <PasswordBox x:Name="TxtKey" Height="32" Margin="0,4,0,10" VerticalContentAlignment="Center"/>
+                    <PasswordBox x:Name="TxtKey" Height="32" Margin="0,4,0,4" VerticalContentAlignment="Center"/>
+                    <CheckBox x:Name="ChkUseAutoVaultKey" Content="Use This PC's Automatic Vault Key (for scheduled/auto backups)" FontSize="11" Foreground="#475569" Margin="0,0,0,10"/>
 
                     <!-- Cloud Sync Folder -->
                     <TextBlock Text="☁️ Cloud Sync Folder (OneDrive / Google Drive) — Lifetime Archive:" FontWeight="SemiBold" Foreground="#1E40AF"/>
@@ -50,8 +51,8 @@
                     <Separator Margin="0,0,0,12"/>
 
                     <!-- Restore section -->
-                    <TextBlock Text="RESTORE TO TEST DATABASE ('jgf_test_db')" FontWeight="Bold" FontSize="14" Foreground="#334155"/>
-                    <TextBlock Text="Verifies backup integrity and passwords without modifying your live database." Foreground="#64748B" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,8"/>
+                    <TextBlock Text="RESTORE DATABASE FROM ENCRYPTED BACKUP" FontWeight="Bold" FontSize="14" Foreground="#334155"/>
+                    <TextBlock Text="Test into 'jgf_test_db' safely, or restore onto the live database when recovering onto a fresh PC." Foreground="#64748B" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,8"/>
 
                     <TextBlock Text="Select Encrypted Backup File:" FontWeight="SemiBold" Foreground="#334155"/>
                     <DockPanel Margin="0,4,0,10">
@@ -59,7 +60,15 @@
                         <TextBox x:Name="TxtRestoreFile" Height="32" VerticalContentAlignment="Center" IsReadOnly="True"/>
                     </DockPanel>
 
-                    <Button Content="🔄 Test Restore to 'jgf_test_db'" Background="#1565C0" Foreground="White" FontWeight="Bold" Height="36" Click="OnTestRestoreClick"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="🔄 Test Restore ('jgf_test_db')" Background="#1565C0" Foreground="White" FontWeight="Bold" Height="36" Click="OnTestRestoreClick"/>
+                        <Button Grid.Column="2" Content="⚠️ Restore to Live DB" Background="#B91C1C" Foreground="White" FontWeight="Bold" Height="36" Click="OnRestoreLiveClick"/>
+                    </Grid>
                 </StackPanel>
             </ScrollViewer>
         </Border>

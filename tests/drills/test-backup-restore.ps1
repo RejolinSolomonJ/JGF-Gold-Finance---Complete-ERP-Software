@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Production Backup and Test Restore Drill for JGF Jewel Gold Finance.
 .DESCRIPTION
@@ -40,7 +40,7 @@ $psql = "$pgBinDir\psql.exe"
 $tempDumpFile = [System.IO.Path]::GetTempFileName() + ".dump"
 Write-Host "[*] Creating on-demand backup dump at: $tempDumpFile" -ForegroundColor Yellow
 
-$env:PGPASSWORD = $env:PGPASSWORD ?? "postgres"
+if (-not $env:PGPASSWORD) { $env:PGPASSWORD = "postgres" }
 
 # Execute Dump
 & $pgDump -h $HostName -p $Port -U $Username -F c -b -f $tempDumpFile $Database 2>&1 | Out-Null
@@ -55,12 +55,14 @@ Write-Host "[+] Dump generated successfully ($sizeMb MB)." -ForegroundColor Gree
 
 # 2. Create isolated test restore database
 Write-Host "[*] Provisioning isolated drill database '$DrillDatabase'..." -ForegroundColor Yellow
-& $psql -h $HostName -p $Port -U $Username -c "DROP DATABASE IF EXISTS $DrillDatabase;" 2>&1 | Out-Null
-& $psql -h $HostName -p $Port -U $Username -c "CREATE DATABASE $DrillDatabase;" 2>&1 | Out-Null
+"DROP DATABASE IF EXISTS $DrillDatabase;" | & $psql -h $HostName -p $Port -U $Username -v ON_ERROR_STOP=1 | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Error "Failed to connect or drop $DrillDatabase (exit code $LASTEXITCODE). Set `$env:PGPASSWORD or pass -Username."; exit 1 }
+"CREATE DATABASE $DrillDatabase;" | & $psql -h $HostName -p $Port -U $Username -v ON_ERROR_STOP=1 | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Error "Failed to create $DrillDatabase."; exit 1 }
 
 # 3. Execute Restore Drill
 Write-Host "[*] Executing test restore into '$DrillDatabase'..." -ForegroundColor Yellow
-& $pgRestore -h $HostName -p $Port -U $Username -d $DrillDatabase --no-owner --role=postgres $tempDumpFile 2>&1 | Out-Null
+& $pgRestore -h $HostName -p $Port -U $Username -d $DrillDatabase --no-owner --no-privileges $tempDumpFile 2>&1 | Out-Null
 
 # 4. Compare Table Row Counts between Prod and Drill
 Write-Host "[*] Auditing table parity between '$Database' and '$DrillDatabase'..." -ForegroundColor Yellow
@@ -69,27 +71,34 @@ $tablesToAudit = @("Customers", "Loans", "LoanItems", "Receipts", "Vouchers", "V
 $allMatch = $true
 
 foreach ($tbl in $tablesToAudit) {
-    $prodCount = (& $psql -h $HostName -p $Port -U $Username -d $Database -t -c "SELECT COUNT(*) FROM `"$tbl`";" 2>&1).Trim()
-    $drillCount = (& $psql -h $HostName -p $Port -U $Username -d $DrillDatabase -t -c "SELECT COUNT(*) FROM `"$tbl`";" 2>&1).Trim()
+    $sql = 'SELECT COUNT(*) FROM "' + $tbl + '";'
+    $prodRaw = $sql | & $psql -h $HostName -p $Port -U $Username -d $Database -A -t
+    $prodExit = $LASTEXITCODE
+    $drillRaw = $sql | & $psql -h $HostName -p $Port -U $Username -d $DrillDatabase -A -t
+    $drillExit = $LASTEXITCODE
 
-    if ($prodCount -eq $drillCount) {
-        Write-Host "    ✔ Table '$tbl': $prodCount rows (Exact Match)" -ForegroundColor Green
+    $prodCount = ([string]($prodRaw | Select-Object -First 1)).Trim()
+    $drillCount = ([string]($drillRaw | Select-Object -First 1)).Trim()
+
+    if ($prodExit -eq 0 -and $drillExit -eq 0 -and -not [string]::IsNullOrWhiteSpace($prodCount) -and $prodCount -eq $drillCount) {
+        Write-Host "    [OK] Table '$tbl': $prodCount rows (Exact Match)" -ForegroundColor Green
     } else {
-        Write-Host "    ✖ Table '$tbl': Prod=$prodCount, Restored=$drillCount (MISMATCH)" -ForegroundColor Red
+        Write-Host "    [FAIL] Table '$tbl': Prod='$prodCount' (exit $prodExit), Restored='$drillCount' (exit $drillExit)" -ForegroundColor Red
         $allMatch = $false
     }
 }
 
 # 5. Cleanup
 Write-Host "[*] Cleaning up temporary drill database and dump..." -ForegroundColor Yellow
-& $psql -h $HostName -p $Port -U $Username -c "DROP DATABASE IF EXISTS $DrillDatabase;" 2>&1 | Out-Null
+"DROP DATABASE IF EXISTS $DrillDatabase;" | & $psql -h $HostName -p $Port -U $Username | Out-Null
 Remove-Item $tempDumpFile -Force -ErrorAction SilentlyContinue
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 if ($allMatch) {
-    Write-Host "✔ BACKUP & RESTORE DRILL CERTIFIED: 100% DATA RECOVERY PARITY" -ForegroundColor Green
+    Write-Host "[PASS] BACKUP & RESTORE DRILL CERTIFIED: 100% DATA RECOVERY PARITY" -ForegroundColor Green
+    exit 0
 } else {
-    Write-Host "✖ DRILL FAILED: Table count mismatches detected." -ForegroundColor Red
+    Write-Error "DRILL FAILED: Table count mismatches or query errors detected."
+    exit 1
 }
-Write-Host "==========================================================" -ForegroundColor Cyan
 

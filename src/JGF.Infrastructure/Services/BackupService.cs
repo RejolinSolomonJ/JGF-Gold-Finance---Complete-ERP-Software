@@ -212,7 +212,7 @@ public class BackupService : DbServiceBase, IBackupService
             var processInfo = new ProcessStartInfo
             {
                 FileName = pgRestoreExe,
-                Arguments = $"-h {host} -p {port} -U {username} -d {targetDatabaseName} -c --if-exists \"{tempDecrypted}\"",
+                Arguments = $"-h {host} -p {port} -U {username} -d {targetDatabaseName} -c --if-exists --no-owner --no-privileges \"{tempDecrypted}\"",
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true
@@ -225,13 +225,22 @@ public class BackupService : DbServiceBase, IBackupService
             try
             {
                 using var process = Process.Start(processInfo);
-                if (process != null)
+                if (process == null)
                 {
-                    var err = await process.StandardError.ReadToEndAsync(ct);
-                    await process.WaitForExitAsync(ct);
-                    if (process.ExitCode != 0)
+                    return false;
+                }
+
+                var err = await process.StandardError.ReadToEndAsync(ct);
+                await process.WaitForExitAsync(ct);
+                if (process.ExitCode != 0)
+                {
+                    _logger.LogWarning("pg_restore exited with code {Code}: {Error}", process.ExitCode, err);
+                    if (process.ExitCode > 1
+                        || err.Contains("FATAL:", StringComparison.OrdinalIgnoreCase)
+                        || err.Contains("could not connect", StringComparison.OrdinalIgnoreCase)
+                        || err.Contains("does not exist", StringComparison.OrdinalIgnoreCase))
                     {
-                        _logger.LogWarning("pg_restore exited with code {Code}: {Error}", process.ExitCode, err);
+                        return false;
                     }
                 }
             }
@@ -242,6 +251,11 @@ public class BackupService : DbServiceBase, IBackupService
             }
 
             return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Backup decryption or restore failed for {BackupPath}.", encryptedBackupPath);
+            return false;
         }
         finally
         {
