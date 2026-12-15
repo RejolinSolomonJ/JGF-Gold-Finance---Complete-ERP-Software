@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using JGF.Application.Security;
+using JGF.Desktop.Common;
 using Npgsql;
 
 namespace JGF.Desktop.Views;
@@ -42,6 +43,11 @@ public partial class FirstRunWizardDialog : Window
         catch
         {
             // Default pre-populated values remain
+        }
+
+        if (string.IsNullOrWhiteSpace(TxtBackupFolder.Text))
+        {
+            TxtBackupFolder.Text = JGF.Infrastructure.Services.BackupService.GetDefaultCloudSyncFolder();
         }
     }
 
@@ -150,11 +156,20 @@ public partial class FirstRunWizardDialog : Window
             return;
         }
 
+        if (password.Length < 6)
+        {
+            ShowError("Owner password must be at least 6 characters long.");
+            return;
+        }
+
         if (password != confirm)
         {
             ShowError("Passwords do not match.");
             return;
         }
+
+        decimal.TryParse(TxtDefaultInterestRate.Text.Trim(), out var defaultInterestRate);
+        if (defaultInterestRate <= 0) defaultInterestRate = 1.00m;
 
         var company = new CompanyProfileDto(
             TxtCompanyName.Text.Trim(),
@@ -175,13 +190,24 @@ public partial class FirstRunWizardDialog : Window
             }
             catch { }
 
-            // 2. Persist database connection settings to durable ProgramData and local config
+            // 2. Persist database connection settings via DPAPI + ProgramData appsettings.json
             var connStr = BuildConnectionString();
+            SecretProtectionHelper.SaveProtectedConnectionString(connStr);
+
             var json = JsonSerializer.Serialize(new
             {
                 ConnectionStrings = new
                 {
                     DefaultConnection = connStr
+                },
+                Licensing = new
+                {
+                    Enabled = false
+                },
+                Backup = new
+                {
+                    AutoIntervalMinutes = 30,
+                    BackupOnClose = true
                 },
                 Serilog = new
                 {
@@ -205,6 +231,30 @@ public partial class FirstRunWizardDialog : Window
 
             // 3. Complete First Run Account and Company Registration
             await _authService.CompleteFirstRunWizardAsync(username, password, fullName, company);
+
+            // Persist default interest rate & backup location if specified
+            try
+            {
+                var backupDir = TxtBackupFolder.Text.Trim();
+                using var cfgConn = new NpgsqlConnection(connStr);
+                await cfgConn.OpenAsync();
+                if (!string.IsNullOrWhiteSpace(backupDir))
+                {
+                    await using var cmd = new NpgsqlCommand(
+                        "UPDATE \"Settings\" SET \"Value\" = @v WHERE \"Key\" = 'Backup.CloudPath'; " +
+                        "INSERT INTO \"Settings\" (\"Id\", \"Key\", \"Value\", \"DisplayName\", \"Category\", \"DataType\", \"IsEditable\", \"CreatedAtUtc\", \"UpdatedAtUtc\", \"IsDeleted\") " +
+                        "SELECT @id, 'Backup.CloudPath', @v, 'Cloud Sync Backup Folder', 'Backup', 'string', true, NOW(), NOW(), false " +
+                        "WHERE NOT EXISTS (SELECT 1 FROM \"Settings\" WHERE \"Key\" = 'Backup.CloudPath');", cfgConn);
+                    cmd.Parameters.AddWithValue("v", backupDir);
+                    cmd.Parameters.AddWithValue("id", Guid.NewGuid());
+                    await cmd.ExecuteNonQueryAsync();
+                }
+
+                await using var rateCmd = new NpgsqlCommand("UPDATE \"Schemes\" SET \"InterestRatePerMonth\" = @r WHERE \"Code\" = 'S1';", cfgConn);
+                rateCmd.Parameters.AddWithValue("r", defaultInterestRate);
+                await rateCmd.ExecuteNonQueryAsync();
+            }
+            catch { }
             MessageBox.Show("First-run setup completed successfully! Welcome to Jeba Gold Finance.", "JGF Setup Completed", MessageBoxButton.OK, MessageBoxImage.Information);
             DialogResult = true;
             Close();

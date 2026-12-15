@@ -151,11 +151,22 @@ public partial class DbConnectionSettingsControl : UserControl
             }
             catch { }
 
+            Common.SecretProtectionHelper.SaveProtectedConnectionString(connStr);
+
             var json = JsonSerializer.Serialize(new
             {
                 ConnectionStrings = new
                 {
                     DefaultConnection = connStr
+                },
+                Licensing = new
+                {
+                    Enabled = false
+                },
+                Backup = new
+                {
+                    AutoIntervalMinutes = 30,
+                    BackupOnClose = true
                 },
                 Serilog = new
                 {
@@ -178,17 +189,6 @@ public partial class DbConnectionSettingsControl : UserControl
             {
                 var configPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appsettings.json");
                 await File.WriteAllTextAsync(configPath, json);
-            }
-            catch { }
-
-            // Also save to root development directory if running from Debug folder
-            try
-            {
-                var devAppsettings = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\appsettings.json"));
-                if (File.Exists(devAppsettings))
-                {
-                    await File.WriteAllTextAsync(devAppsettings, json);
-                }
             }
             catch { }
 

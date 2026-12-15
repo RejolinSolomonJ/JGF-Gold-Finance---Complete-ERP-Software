@@ -34,5 +34,18 @@ public class SecurityAndAuthTests
         var hasAccess = _permissions.HasPermission(role, permission);
         hasAccess.Should().Be(expected);
     }
+
+    [Fact]
+    public void LicenseVerifier_ShouldBindToSpecificMachineFingerprint()
+    {
+        var fp1 = LicenseVerifier.ComputeMachineFingerprint("COUNTER-PC1", "11111111-2222-3333-4444-555555555555");
+        var fp2 = LicenseVerifier.ComputeMachineFingerprint("COUNTER-PC2", "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE");
+
+        var keyForPc1 = LicenseVerifier.ComputeExpectedKey(fp1);
+
+        LicenseVerifier.VerifyLicenseKey(fp1, keyForPc1).Should().BeTrue();
+        LicenseVerifier.VerifyLicenseKey(fp2, keyForPc1).Should().BeFalse();
+        LicenseVerifier.VerifyLicenseKey(fp1, "INVALID-KEY").Should().BeFalse();
+    }
 }
 

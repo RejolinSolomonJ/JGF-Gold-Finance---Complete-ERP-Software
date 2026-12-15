@@ -6,6 +6,7 @@ using JGF.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace JGF.Infrastructure.Services;
 
@@ -65,34 +66,54 @@ public class BackupService : DbServiceBase, IBackupService
 
         try
         {
-            // Execute pg_dump
-            var conn = context.Database.GetDbConnection();
-            var host = conn.DataSource.Split(':')[0];
-            var dbName = conn.Database;
+            // Execute pg_dump using credentials from the active connection string
+            var rawConnStr = context.Database.GetConnectionString() ?? string.Empty;
+            var npgsqlBuilder = string.IsNullOrWhiteSpace(rawConnStr)
+                ? new NpgsqlConnectionStringBuilder()
+                : new NpgsqlConnectionStringBuilder(rawConnStr);
+
+            var host = string.IsNullOrWhiteSpace(npgsqlBuilder.Host) ? "localhost" : npgsqlBuilder.Host;
+            var port = npgsqlBuilder.Port > 0 ? npgsqlBuilder.Port : 5432;
+            var username = string.IsNullOrWhiteSpace(npgsqlBuilder.Username) ? "jgf_app" : npgsqlBuilder.Username;
+            var dbName = string.IsNullOrWhiteSpace(npgsqlBuilder.Database) ? "jgf_db" : npgsqlBuilder.Database;
+            var pgDumpExe = FindPostgresTool("pg_dump");
 
             var processInfo = new ProcessStartInfo
             {
-                FileName = "pg_dump",
-                Arguments = $"-h {host} -U postgres -d {dbName} -F c -f \"{rawDumpPath}\"",
+                FileName = pgDumpExe,
+                Arguments = $"-h {host} -p {port} -U {username} -d {dbName} -F c -f \"{rawDumpPath}\"",
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
 
-            processInfo.EnvironmentVariables["PGPASSWORD"] = "postgres";
+            if (!string.IsNullOrEmpty(npgsqlBuilder.Password))
+            {
+                processInfo.EnvironmentVariables["PGPASSWORD"] = npgsqlBuilder.Password;
+            }
 
+            bool dumpOk = false;
             try
             {
                 using var process = Process.Start(processInfo);
                 if (process != null)
                 {
+                    var err = await process.StandardError.ReadToEndAsync(ct);
                     await process.WaitForExitAsync(ct);
+                    dumpOk = process.ExitCode == 0 && File.Exists(rawDumpPath);
+                    if (!dumpOk)
+                    {
+                        _logger.LogWarning("pg_dump exited with code {Code}: {Error}", process.ExitCode, err);
+                    }
                 }
             }
             catch (Exception ex)
             {
-                // Fallback for demo / development if pg_dump is not in PATH
-                _logger.LogWarning(ex, "pg_dump tool not found in PATH. Creating fallback schema dump.");
+                _logger.LogWarning(ex, "pg_dump tool not found or failed. Creating fallback schema dump.");
+            }
+
+            if (!dumpOk)
+            {
                 var script = context.Database.GenerateCreateScript();
                 await File.WriteAllTextAsync(rawDumpPath, script, ct);
             }
@@ -178,30 +199,46 @@ public class BackupService : DbServiceBase, IBackupService
         {
             await _aesEncryption.DecryptFileAsync(encryptedBackupPath, tempDecrypted, encryptionKey, ct);
 
-            var conn = context.Database.GetDbConnection();
-            var host = conn.DataSource.Split(':')[0];
+            var rawConnStr = context.Database.GetConnectionString() ?? string.Empty;
+            var npgsqlBuilder = string.IsNullOrWhiteSpace(rawConnStr)
+                ? new NpgsqlConnectionStringBuilder()
+                : new NpgsqlConnectionStringBuilder(rawConnStr);
+
+            var host = string.IsNullOrWhiteSpace(npgsqlBuilder.Host) ? "localhost" : npgsqlBuilder.Host;
+            var port = npgsqlBuilder.Port > 0 ? npgsqlBuilder.Port : 5432;
+            var username = string.IsNullOrWhiteSpace(npgsqlBuilder.Username) ? "jgf_app" : npgsqlBuilder.Username;
+            var pgRestoreExe = FindPostgresTool("pg_restore");
 
             var processInfo = new ProcessStartInfo
             {
-                FileName = "pg_restore",
-                Arguments = $"-h {host} -U postgres -d {targetDatabaseName} -c \"{tempDecrypted}\"",
+                FileName = pgRestoreExe,
+                Arguments = $"-h {host} -p {port} -U {username} -d {targetDatabaseName} -c --if-exists \"{tempDecrypted}\"",
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
-            processInfo.EnvironmentVariables["PGPASSWORD"] = "postgres";
+            if (!string.IsNullOrEmpty(npgsqlBuilder.Password))
+            {
+                processInfo.EnvironmentVariables["PGPASSWORD"] = npgsqlBuilder.Password;
+            }
 
             try
             {
                 using var process = Process.Start(processInfo);
                 if (process != null)
                 {
+                    var err = await process.StandardError.ReadToEndAsync(ct);
                     await process.WaitForExitAsync(ct);
+                    if (process.ExitCode != 0)
+                    {
+                        _logger.LogWarning("pg_restore exited with code {Code}: {Error}", process.ExitCode, err);
+                    }
                 }
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "pg_restore execution failed or not in PATH.");
+                return false;
             }
 
             return true;
@@ -317,6 +354,17 @@ public class BackupService : DbServiceBase, IBackupService
         }
 
         return Path.Combine(oneDrive, "JGF_Cloud_Backups");
+    }
+
+    private static string FindPostgresTool(string toolName)
+    {
+        var versions = new[] { "18", "17", "16", "15", "14" };
+        foreach (var v in versions)
+        {
+            var candidate = $@"C:\Program Files\PostgreSQL\{v}\bin\{toolName}.exe";
+            if (File.Exists(candidate)) return candidate;
+        }
+        return toolName;
     }
 
     private static void CleanupOldBackups(string directory, int keepCount)

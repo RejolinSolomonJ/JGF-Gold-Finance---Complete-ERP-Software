@@ -130,19 +130,34 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Margin="0,0,6,0">
                                 <TextBlock Text="Pawn License / Reg No:" Foreground="#CCCCCC"/>
-                                <TextBox x:Name="TxtRegNo" Text="TN/CHE/PL/2024/001" Background="#2B2B2B" Foreground="White"/>
+                                <TextBox x:Name="TxtRegNo" Text="TN-2020261208108" Background="#2B2B2B" Foreground="White"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Margin="6,0,0,0">
                                 <TextBlock Text="Contact Phone:" Foreground="#CCCCCC"/>
-                                <TextBox x:Name="TxtPhone" Text="9876543210" Background="#2B2B2B" Foreground="White"/>
+                                <TextBox x:Name="TxtPhone" Text="8220557680" Background="#2B2B2B" Foreground="White"/>
                             </StackPanel>
                         </Grid>
 
                         <TextBlock Text="Branch Address:" Foreground="#CCCCCC"/>
-                        <TextBox x:Name="TxtAddress" Text="Main Bazaar, Tamil Nadu" Background="#2B2B2B" Foreground="White" Margin="0,0,0,8"/>
+                        <TextBox x:Name="TxtAddress" Text="South Thamaraikulam, Kanyakumari." Background="#2B2B2B" Foreground="White" Margin="0,0,0,8"/>
 
-                        <TextBlock Text="GST Number (Optional):" Foreground="#CCCCCC"/>
-                        <TextBox x:Name="TxtGstNo" Background="#2B2B2B" Foreground="White"/>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                <TextBlock Text="GST Number (Optional):" Foreground="#CCCCCC"/>
+                                <TextBox x:Name="TxtGstNo" Background="#2B2B2B" Foreground="White"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                                <TextBlock Text="Default Monthly Interest Rate (%):" Foreground="#CCCCCC"/>
+                                <TextBox x:Name="TxtDefaultInterestRate" Text="1.00" Background="#2B2B2B" Foreground="White"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="Cloud / External Backup Location:" Foreground="#CCCCCC"/>
+                        <TextBox x:Name="TxtBackupFolder" Background="#2B2B2B" Foreground="White"/>
                     </StackPanel>
                 </Border>
 

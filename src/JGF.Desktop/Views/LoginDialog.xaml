@@ -17,7 +17,6 @@
             <Image Source="pack://application:,,,/Assets/logo.png" Height="96" Width="96" HorizontalAlignment="Center" Margin="0,0,0,10" RenderOptions.BitmapScalingMode="HighQuality"/>
             <TextBlock Text="JEBA GOLD FINANCE" FontSize="18" FontWeight="Bold" Foreground="#DAA520" HorizontalAlignment="Center"/>
             <TextBlock Text="Pawn &amp; Gold Loan System (தமிழ்நாடு)" FontSize="11" Foreground="#A0A0A0" HorizontalAlignment="Center" Margin="0,2,0,0"/>
-            <TextBlock Text="Default Login: admin / Admin@123" FontSize="11" Foreground="#4CAF50" HorizontalAlignment="Center" Margin="0,4,0,0"/>
         </StackPanel>
 
         <StackPanel Grid.Row="1" VerticalAlignment="Center">

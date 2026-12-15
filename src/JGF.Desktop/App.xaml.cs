@@ -131,8 +131,40 @@ public partial class App : System.Windows.Application
                 .UseSerilog()
                 .ConfigureServices((ctx, services) =>
                 {
-                    var rawConnStr = ctx.Configuration.GetConnectionString("DefaultConnection") 
-                                  ?? "Host=localhost;Port=5432;Database=jgf_db;Username=postgres;Password=postgres;SSL Mode=Prefer";
+                    // Optional Machine-Binding License Check (enabled via Licensing:Enabled = true)
+                    var licensingEnabled = ctx.Configuration.GetValue<bool>("Licensing:Enabled");
+                    if (licensingEnabled)
+                    {
+                        var fingerprint = Common.SecretProtectionHelper.GetCurrentMachineFingerprint();
+                        var licenseKeyPath = Path.Combine(ProgramDataDirectory, "license.key");
+                        var licenseKey = File.Exists(licenseKeyPath) ? File.ReadAllText(licenseKeyPath).Trim() : null;
+                        if (!LicenseVerifier.VerifyLicenseKey(fingerprint, licenseKey))
+                        {
+                            MessageBox.Show(
+                                $"This installation is not licensed for this workstation.\n\nMachine ID: {fingerprint}\nPlease contact support to place a valid license.key in:\n{licenseKeyPath}",
+                                "JGF License Check Failed",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Stop);
+                            Shutdown(1);
+                            return;
+                        }
+                    }
+
+                    var rawConnStr = ctx.Configuration.GetConnectionString("DefaultConnection");
+                    var protectedConnStr = Common.SecretProtectionHelper.TryLoadProtectedConnectionString();
+                    if (!string.IsNullOrWhiteSpace(protectedConnStr))
+                    {
+                        var cfgBuilder = new NpgsqlConnectionStringBuilder(rawConnStr ?? "");
+                        if (string.IsNullOrWhiteSpace(cfgBuilder.Password))
+                        {
+                            rawConnStr = protectedConnStr;
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(rawConnStr))
+                    {
+                        rawConnStr = "Host=localhost;Port=5432;Database=jgf_db;Username=jgf_app;SSL Mode=Prefer";
+                    }
 
                     // Guarantee Timeout=5 and Command Timeout=15 are present
                     var builder = new NpgsqlConnectionStringBuilder(rawConnStr)

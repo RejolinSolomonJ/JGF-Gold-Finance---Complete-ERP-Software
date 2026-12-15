@@ -114,19 +114,39 @@ public class AuthService : DbServiceBase, IAuthService
 
         await context.Users.AddAsync(owner, ct);
 
-        // Store company details in Settings
-        var settings = new List<Setting>
+        // Upsert company details in Settings (safe even if DbInitializer already created default keys)
+        var settingsMap = new (string Key, string Value, string DisplayName)[]
         {
-            new() { Key = "Company.Name", Value = company.CompanyName, DisplayName = "Company Name", Category = "Company" },
-            new() { Key = "Company.RegNo", Value = company.RegistrationNumber, DisplayName = "Registration Number", Category = "Company" },
-            new() { Key = "Company.Address", Value = company.Address, DisplayName = "Address", Category = "Company" },
-            new() { Key = "Company.Phone", Value = company.Phone, DisplayName = "Phone", Category = "Company" },
-            new() { Key = "Company.GstNo", Value = company.GstNumber ?? "", DisplayName = "GST Number", Category = "Company" },
-            new() { Key = "Company.LogoPath", Value = company.LogoPath ?? "", DisplayName = "Logo File Path", Category = "Company" },
-            new() { Key = "Company.FinancialYear", Value = company.FinancialYear, DisplayName = "Active Financial Year", Category = "Company" }
+            ("Company.Name", company.CompanyName, "Company Name"),
+            ("Company.RegNo", company.RegistrationNumber, "Registration Number"),
+            ("Company.Address", company.Address, "Address"),
+            ("Company.Phone", company.Phone, "Phone"),
+            ("Company.GstNo", company.GstNumber ?? "", "GST Number"),
+            ("Company.LogoPath", company.LogoPath ?? "", "Logo File Path"),
+            ("Company.FinancialYear", company.FinancialYear, "Active Financial Year")
         };
 
-        await context.Settings.AddRangeAsync(settings, ct);
+        foreach (var item in settingsMap)
+        {
+            var existing = await context.Settings.FirstOrDefaultAsync(s => s.Key == item.Key, ct);
+            if (existing != null)
+            {
+                existing.Value = item.Value;
+                existing.DisplayName = item.DisplayName;
+                existing.Category = "Company";
+            }
+            else
+            {
+                await context.Settings.AddAsync(new Setting
+                {
+                    Key = item.Key,
+                    Value = item.Value,
+                    DisplayName = item.DisplayName,
+                    Category = "Company"
+                }, ct);
+            }
+        }
+
         await context.SaveChangesAsync(ct);
 
         return owner;

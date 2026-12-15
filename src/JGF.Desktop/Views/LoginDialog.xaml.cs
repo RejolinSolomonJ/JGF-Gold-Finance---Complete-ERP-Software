@@ -17,13 +17,7 @@ public partial class LoginDialog : Window
         _authService = authService;
         Loaded += (s, e) =>
         {
-            if (string.IsNullOrEmpty(TxtUsername.Text))
-            {
-                TxtUsername.Text = "admin";
-                TxtPassword.Password = "admin";
-            }
             TxtUsername.Focus();
-            TxtUsername.SelectAll();
         };
     }
 
