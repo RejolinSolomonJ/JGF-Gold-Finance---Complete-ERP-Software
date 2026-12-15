@@ -73,7 +73,7 @@ public static class ReceiptPrintHelper
         });
         headerStack.Children.Add(new TextBlock
         {
-            Text = "Main Road, Chennai | Helpline: 9876543210 | Reg: JGF-TN-2024",
+            Text = "South Thamaraikulam, Kanyakumari | Cell: 8220557680 | Licence No: TN-2020261208108",
             FontSize = 10,
             Foreground = Brushes.Gray,
             HorizontalAlignment = HorizontalAlignment.Center,

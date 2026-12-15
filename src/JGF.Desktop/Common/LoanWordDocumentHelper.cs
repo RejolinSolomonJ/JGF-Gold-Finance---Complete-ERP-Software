@@ -72,9 +72,22 @@ public static class LoanWordDocumentHelper
         var totalQty = items.Count > 0 ? items.Sum(i => i.Quantity) : 1;
         var totalGross = items.Count > 0 ? items.Sum(i => i.GrossWeight) : loan.GrossWeight;
         var totalNet = items.Count > 0 ? items.Sum(i => i.NetWeight) : loan.NetWeight;
-        var nominee = string.IsNullOrWhiteSpace(loan.NomineeName) ? "________________" : loan.NomineeName;
-        var guardian = string.IsNullOrWhiteSpace(customer.FatherOrHusbandName) ? "________________" : customer.FatherOrHusbandName;
+        var nomineeRaw = !string.IsNullOrWhiteSpace(loan.NomineeName) ? loan.NomineeName : customer.NomineeName;
+        var nominee = string.IsNullOrWhiteSpace(nomineeRaw) ? "________________" : nomineeRaw.Trim();
+        var guardian = string.IsNullOrWhiteSpace(customer.FatherOrHusbandName) ? "________________" : customer.FatherOrHusbandName.Trim();
         var wordsAmount = AmountToWordsHelper.ToIndianRupees(loan.LoanAmount);
+
+        var addressParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(customer.Address)) addressParts.Add(customer.Address.Trim());
+        if (!string.IsNullOrWhiteSpace(customer.City) && (customer.Address == null || !customer.Address.Contains(customer.City.Trim(), StringComparison.OrdinalIgnoreCase)))
+            addressParts.Add(customer.City.Trim());
+        if (!string.IsNullOrWhiteSpace(customer.Pincode) && (customer.Address == null || !customer.Address.Contains(customer.Pincode.Trim())))
+            addressParts.Add(customer.Pincode.Trim());
+        var fullAddress = addressParts.Count > 0 ? string.Join(", ", addressParts) : "________________";
+
+        var jewelDetails = items.Count > 0
+            ? string.Join(", ", items.Select(i => $"{(string.IsNullOrWhiteSpace(i.Description) ? (i.JewelType?.Name ?? "Gold") : i.Description.Trim())} ({i.Quantity})"))
+            : $"Gold Ornament ({totalQty})";
 
         // Open docx package and update word/document.xml
         using (var zip = ZipFile.Open(targetPath, ZipArchiveMode.Update))
@@ -99,23 +112,29 @@ public static class LoanWordDocumentHelper
                     if (tNodes.Count == 0) continue;
 
                     var pText = string.Concat(tNodes.Select(t => t.Value));
+                    var trimmed = pText.Trim();
 
                     // 1. G.L.No :
-                    if (pText.Contains("G.L.No") && !pText.Contains(loan.LoanNumber))
+                    if (trimmed.StartsWith("G.L.No", StringComparison.Ordinal) && !pText.Contains(loan.LoanNumber))
                     {
-                        ReplaceRunText(tNodes, "G.L.No :", $"G.L.No : {loan.LoanNumber}");
+                        ReplaceRunText(tNodes, pText, $"G.L.No : {loan.LoanNumber}");
                         continue;
                     }
 
-                    // 2. தேதி : (in top table or deed)
-                    if (pText.StartsWith("தேதி :") || pText.Trim() == "தேதி :")
+                    // 2. தேதி : (in top deed table)
+                    if (trimmed == "தேதி :" || trimmed.StartsWith("தேதி :", StringComparison.Ordinal))
                     {
-                        ReplaceRunText(tNodes, "தேதி :", $"தேதி : {loan.PledgeDate:dd-MM-yyyy}");
+                        ReplaceRunText(tNodes, pText, $"தேதி : {loan.PledgeDate:dd-MM-yyyy}");
                         continue;
                     }
 
-                    // 3. கடன் தொகை ரூபாய் : ………………/-
-                    if (pText.Contains("கடன் தொகை ரூபாய் :"))
+                    // 3. கடன் தொகை ரூபாய் : / /- (two-line cell in Table 4 or single-line)
+                    if (trimmed == "/-")
+                    {
+                        ReplaceRunText(tNodes, pText, $"₹ {loan.LoanAmount:N2} /-");
+                        continue;
+                    }
+                    if (pText.Contains("கடன் தொகை ரூபாய் :") && pText.Contains("…"))
                     {
                         ReplaceRunText(tNodes, pText, $"கடன் தொகை ரூபாய் : ₹ {loan.LoanAmount:N2} /-");
                         continue;
@@ -124,7 +143,7 @@ public static class LoanWordDocumentHelper
                     // 4. உறுப்பினர் எண்: ……………………… ஊர்: ………………………………………………
                     if (pText.Contains("உறுப்பினர் எண்:") && pText.Contains("ஊர்:"))
                     {
-                        ReplaceRunText(tNodes, pText, $"உறுப்பினர் எண்: {customer.Code}                ஊர்: {customer.Address}");
+                        ReplaceRunText(tNodes, pText, $"உறுப்பினர் எண்: {customer.Code}                ஊர்: {fullAddress}");
                         continue;
                     }
 
@@ -135,13 +154,16 @@ public static class LoanWordDocumentHelper
                         continue;
                     }
 
-                    // 6. நான் மேற்படி நிறுவனத்தில் இருந்து...
+                    // 6. நான் மேற்படி நிறுவனத்தில் இருந்து... (preserve bold '6 மாதத்திற்குள்' in subsequent run)
                     if (pText.Contains("நான் மேற்படி நிறுவனத்தில் இருந்து") && pText.Contains("தொகை ரூபாய்"))
                     {
-                        var newText = pText
-                            .Replace("தொகை ரூபாய் ………………………", $"தொகை ரூபாய் ₹ {loan.LoanAmount:N2} /-")
-                            .Replace("(Rupees …………………………………………………………)", $"(Rupees {wordsAmount})");
-                        ReplaceRunText(tNodes, pText, newText);
+                        foreach (var tn in tNodes)
+                        {
+                            if (tn.Value.Contains("(Rupees …………………………………………………………)"))
+                                tn.Value = tn.Value.Replace("(Rupees …………………………………………………………)", $"(Rupees {wordsAmount})");
+                            if (tn.Value.Contains("தொகை ரூபாய் ………………………"))
+                                tn.Value = tn.Value.Replace("தொகை ரூபாய் ………………………", $"தொகை ரூபாய் ₹ {loan.LoanAmount:N2} /-");
+                        }
                         continue;
                     }
 
@@ -153,94 +175,111 @@ public static class LoanWordDocumentHelper
                         continue;
                     }
 
-                    // 8. Loan No : (Office copy & Customer copy)
-                    if (pText.Contains("Loan No :") && !pText.Contains(loan.LoanNumber))
+                    // 8. Nominee Name : (must be checked BEFORE Name :)
+                    if (trimmed.StartsWith("Nominee Name :", StringComparison.Ordinal))
                     {
-                        ReplaceRunText(tNodes, "Loan No :", $"Loan No : {loan.LoanNumber}");
+                        var nomineeDisplay = string.IsNullOrWhiteSpace(loan.NomineeRelationship)
+                            ? nominee
+                            : $"{nominee} ({loan.NomineeRelationship.Trim()})";
+                        ReplaceRunText(tNodes, pText, $"Nominee Name : {nomineeDisplay}");
                         continue;
                     }
 
-                    // 9. Amount : ……………… /-
-                    if (pText.Contains("Amount :") && pText.Contains("……"))
+                    // 9. Name : (Office copy & Customer slip)
+                    if (trimmed.StartsWith("Name :", StringComparison.Ordinal))
+                    {
+                        ReplaceRunText(tNodes, pText, $"Name : {customer.Name}");
+                        continue;
+                    }
+
+                    // 10. Loan No : (Office copy & Customer copy)
+                    if (trimmed.StartsWith("Loan No :", StringComparison.Ordinal) && !pText.Contains(loan.LoanNumber))
+                    {
+                        ReplaceRunText(tNodes, pText, $"Loan No : {loan.LoanNumber}");
+                        continue;
+                    }
+
+                    // 11. Amount : (matches both dotted and spaced placeholders)
+                    if (trimmed.StartsWith("Amount :", StringComparison.Ordinal))
                     {
                         ReplaceRunText(tNodes, pText, $"Amount : ₹ {loan.LoanAmount:N2} /-");
                         continue;
                     }
 
-                    // 10. Loan Date :
-                    if (pText.Contains("Loan Date :") && !pText.Contains(loan.PledgeDate.ToString("dd-MM-yyyy")))
+                    // 12. Loan Date :
+                    if (trimmed.StartsWith("Loan Date :", StringComparison.Ordinal) && !pText.Contains(loan.PledgeDate.ToString("dd-MM-yyyy")))
                     {
-                        ReplaceRunText(tNodes, "Loan Date :", $"Loan Date : {loan.PledgeDate:dd-MM-yyyy}");
+                        ReplaceRunText(tNodes, pText, $"Loan Date : {loan.PledgeDate:dd-MM-yyyy}");
                         continue;
                     }
 
-                    // 11. Customer ID :
-                    if (pText.Contains("Customer ID :") && !pText.Contains(customer.Code))
+                    // 13. Customer ID :
+                    if (trimmed.StartsWith("Customer ID :", StringComparison.Ordinal) && !pText.Contains(customer.Code))
                     {
-                        ReplaceRunText(tNodes, "Customer ID :", $"Customer ID : {customer.Code}");
+                        ReplaceRunText(tNodes, pText, $"Customer ID : {customer.Code}");
                         continue;
                     }
 
-                    // 12. Address : and Scheme :
+                    // 14. Address : and Scheme :
                     if (pText.Contains("Address :") && pText.Contains("Scheme :"))
                     {
-                        ReplaceRunText(tNodes, pText, $"Address : {customer.Name}, {customer.Address}  |  Scheme : {scheme.Name}");
+                        ReplaceRunText(tNodes, pText, $"Address : {customer.Name}, {fullAddress}  |  Scheme : {scheme.Name}");
                         continue;
                     }
-                    else if (pText.StartsWith("Address :") && !pText.Contains(customer.Address))
+                    else if (trimmed.StartsWith("Address :", StringComparison.Ordinal))
                     {
-                        ReplaceRunText(tNodes, "Address :", $"Address : {customer.Address}");
+                        ReplaceRunText(tNodes, pText, $"Address : {fullAddress}");
                         continue;
                     }
-                    else if (pText.StartsWith("Scheme :") && !pText.Contains(scheme.Name))
+                    else if (trimmed.StartsWith("Scheme :", StringComparison.Ordinal) && !pText.Contains(scheme.Name))
                     {
-                        ReplaceRunText(tNodes, "Scheme :", $"Scheme : {scheme.Name}");
+                        ReplaceRunText(tNodes, pText, $"Scheme : {scheme.Name}");
                         continue;
                     }
 
-                    // 13. Jewel Details :
-                    if (pText.Contains("Jewel Details :") && !pText.Contains(totalQty.ToString()))
+                    // 15. Jewel Details :
+                    if (trimmed.StartsWith("Jewel Details :", StringComparison.Ordinal))
                     {
-                        ReplaceRunText(tNodes, "Jewel Details :", $"Jewel Details : Total Qty: {totalQty}, Net Wt: {totalNet:F3} g");
+                        ReplaceRunText(tNodes, pText, $"Jewel Details : {jewelDetails}");
                         continue;
                     }
 
-                    // 14. Ph :
-                    if (pText.Contains("Ph :") && !pText.Contains(customer.Phone))
+                    // 16. Ph :
+                    if (trimmed.StartsWith("Ph :", StringComparison.Ordinal) && !pText.Contains(customer.Phone))
                     {
-                        ReplaceRunText(tNodes, "Ph :", $"Ph : {customer.Phone}");
+                        ReplaceRunText(tNodes, pText, $"Ph : {customer.Phone}");
                         continue;
                     }
 
-                    // 15. Total Qty :
-                    if (pText.Contains("Total Qty :") && !pText.Contains(totalQty.ToString()))
+                    // 17. Total Qty :
+                    if (trimmed.StartsWith("Total Qty :", StringComparison.Ordinal))
                     {
-                        ReplaceRunText(tNodes, "Total Qty :", $"Total Qty : {totalQty}");
+                        ReplaceRunText(tNodes, pText, $"Total Qty : {totalQty}");
                         continue;
                     }
 
-                    // 16. Gross Weight :
-                    if (pText.Contains("Gross Weight :") && !pText.Contains(totalGross.ToString("F3")))
+                    // 18. Gross Weight :
+                    if (trimmed.StartsWith("Gross Weight :", StringComparison.Ordinal))
                     {
-                        ReplaceRunText(tNodes, "Gross Weight :", $"Gross Weight : {totalGross:F3} g");
+                        ReplaceRunText(tNodes, pText, $"Gross Weight : {totalGross:F3} g");
                         continue;
                     }
 
-                    // 17. Net Weight :
-                    if (pText.Contains("Net Weight :") && !pText.Contains(totalNet.ToString("F3")))
+                    // 19. Net Weight :
+                    if (trimmed.StartsWith("Net Weight :", StringComparison.Ordinal))
                     {
-                        ReplaceRunText(tNodes, "Net Weight :", $"Net Weight : {totalNet:F3} g");
+                        ReplaceRunText(tNodes, pText, $"Net Weight : {totalNet:F3} g");
                         continue;
                     }
 
-                    // 18. திருப்ப வேண்டிய கடைசி தேதி :
+                    // 20. திருப்ப வேண்டிய கடைசி தேதி :
                     if (pText.Contains("திருப்ப வேண்டிய கடைசி தேதி :") && !pText.Contains(loan.MaturityDate.ToString("dd-MM-yyyy")))
                     {
-                        ReplaceRunText(tNodes, "திருப்ப வேண்டிய கடைசி தேதி :", $"திருப்ப வேண்டிய கடைசி தேதி : {loan.MaturityDate:dd-MM-yyyy}");
+                        ReplaceRunText(tNodes, pText, $"திருப்ப வேண்டிய கடைசி தேதி : {loan.MaturityDate:dd-MM-yyyy}");
                         continue;
                     }
 
-                    // 19. Nominee in Office Declaration: திரு/திருமதி ………………… [உண்மையான
+                    // 21. Nominee in Office Declaration: திரு/திருமதி ………………… [உண்மையான
                     if (pText.Contains("திரு/திருமதி") && pText.Contains("[உண்மையான உரிமையாளர்"))
                     {
                         var newText = pText.Replace("திரு/திருமதி …………………", $"திரு/திருமதி {nominee}");
@@ -249,7 +288,7 @@ public static class LoanWordDocumentHelper
                     }
                 }
 
-                // Populate Table 5 (Jewel items table in Office Copy)
+                // Populate Table 1 (Jewel items table in Office Copy)
                 PopulateJewelItemsTable(xDoc, items, totalQty, totalGross, totalNet);
 
                 // Save modified XML back to docx zip entry
@@ -292,11 +331,27 @@ public static class LoanWordDocumentHelper
             var rows = jewelTable.Descendants(W + "tr").ToList();
             if (rows.Count < 2) return;
 
-            // Row 0 is header, Row 1 is prototype row, Last row is Totals row
-            var templateRow = rows.Count >= 3 ? rows[1] : rows.Last();
+            // Row 0 is header (5 columns), middle rows may be merged spacer rows, Last row is Totals row
+            var headerRow = rows[0];
+            var existingDataRow = rows.Count >= 3 && rows[1].Descendants(W + "tc").Count() >= 5 ? rows[1] : null;
             var totalsRow = rows.Last();
 
-            // Clear existing data rows between header and totals
+            // Build a 5-column data row prototype: use existing unmerged data row if present, else clone header row & unbold
+            XElement templateRow;
+            if (existingDataRow != null)
+            {
+                templateRow = new XElement(existingDataRow);
+            }
+            else
+            {
+                templateRow = new XElement(headerRow);
+                templateRow.Descendants(W + "b").Remove();
+                templateRow.Descendants(W + "bCs").Remove();
+                var trHeight = templateRow.Descendants(W + "trHeight").FirstOrDefault();
+                if (trHeight != null) trHeight.SetAttributeValue(W + "val", "280");
+            }
+
+            // Clear existing middle rows between header and totals
             for (int i = 1; i < rows.Count - 1; i++)
             {
                 rows[i].Remove();
@@ -321,16 +376,18 @@ public static class LoanWordDocumentHelper
                 }
             }
 
-            // Ensure totals row values are updated
-            var totalsTNodes = totalsRow.Descendants(W + "t").ToList();
-            foreach (var t in totalsTNodes)
+            // Ensure totals row values are updated (handling split runs safely)
+            foreach (var cell in totalsRow.Descendants(W + "tc"))
             {
-                if (t.Value.Contains("Total Qty") && !t.Value.Contains(totalQty.ToString()))
-                    t.Value = $"Total Qty : {totalQty}";
-                else if (t.Value.Contains("Gross Weight") && !t.Value.Contains(totalGross.ToString("F3")))
-                    t.Value = $"Gross Weight : {totalGross:F3}";
-                else if (t.Value.Contains("Net Weight") && !t.Value.Contains(totalNet.ToString("F3")))
-                    t.Value = $"Net Weight : {totalNet:F3}";
+                var tNodes = cell.Descendants(W + "t").ToList();
+                if (tNodes.Count == 0) continue;
+                var cellText = string.Concat(tNodes.Select(t => t.Value));
+                if (cellText.Contains("Total Qty") && !cellText.Contains(totalQty.ToString()))
+                    ReplaceRunText(tNodes, cellText, $"Total Qty : {totalQty}");
+                else if (cellText.Contains("Gross Weight") && !cellText.Contains(totalGross.ToString("F3")))
+                    ReplaceRunText(tNodes, cellText, $"Gross Weight : {totalGross:F3} g");
+                else if (cellText.Contains("Net Weight") && !cellText.Contains(totalNet.ToString("F3")))
+                    ReplaceRunText(tNodes, cellText, $"Net Weight : {totalNet:F3} g");
             }
         }
         catch (Exception ex)

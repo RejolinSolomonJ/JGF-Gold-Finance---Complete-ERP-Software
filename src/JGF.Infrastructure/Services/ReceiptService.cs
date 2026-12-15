@@ -317,7 +317,7 @@ public class ReceiptService : DbServiceBase, IReceiptService
 
             gfx.DrawString("JEBA GOLD FINANCE (JGF)", fontCompany, new XSolidBrush(primaryBlue), left + 14, y + 20);
             gfx.DrawString("JEWEL LOAN FINANCE & PLEDGE SERVICES", fontSub, new XSolidBrush(goldColor), left + 14, y + 36);
-            gfx.DrawString("Main Road, Chennai | Helpline: 9876543210 | Reg: JGF-TN-2024", fontSmall, new XSolidBrush(lightGray), left + 14, y + 49);
+            gfx.DrawString("South Thamaraikulam, Kanyakumari | Cell: 8220557680 | Licence No: TN-2020261208108", fontSmall, new XSolidBrush(lightGray), left + 14, y + 49);
 
             y += 68;
 
@@ -456,7 +456,7 @@ public class ReceiptService : DbServiceBase, IReceiptService
 
             gfx.DrawString("JEBA GOLD FINANCE (JGF)", fontCompany, new XSolidBrush(primaryBlue), left + 14, y + 20);
             gfx.DrawString("ORNAMENT RELEASE SLIP", fontSub, new XSolidBrush(goldColor), left + 14, y + 36);
-            gfx.DrawString("Main Road, Chennai | Helpline: 9876543210", fontSmall, new XSolidBrush(lightGray), left + 14, y + 48);
+            gfx.DrawString("South Thamaraikulam, Kanyakumari | Cell: 8220557680 | Licence No: TN-2020261208108", fontSmall, new XSolidBrush(lightGray), left + 14, y + 48);
 
             y += 66;
 

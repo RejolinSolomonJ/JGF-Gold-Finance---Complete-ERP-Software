@@ -30,9 +30,9 @@ public static class LoanPawnTicketPrintHelper
 
     public const string FirmName = "JEBA GOLD FINANCE";
     public const string FirmType = "(Pawn Brokers)";
-    public const string FirmAddress = "Pallam Road, Near Bus Stop, Thengamputhur Junction.";
-    public const string FirmLicense = "L.No:2020221223102";
-    public const string FirmPhone = "Cell:8531002850";
+    public const string FirmAddress = "South Thamaraikulam, Kanyakumari.";
+    public const string FirmLicense = "Licence No - TN–2020261208108";
+    public const string FirmPhone = "Cell: 8220557680";
 
     /// <summary>
     /// Sheet 1: Jewel Inventory Record & Declaration (Left) + Customer Counterfoil Slip (Right)
