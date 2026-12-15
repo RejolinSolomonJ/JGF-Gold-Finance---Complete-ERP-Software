@@ -78,15 +78,21 @@ if (-not $SkipTests) {
     Write-Host "`n[!] Skipping test suite (-SkipTests specified)." -ForegroundColor Yellow
 }
 
-# 5. Publish Self-Contained win-x64 Release Binaries
+# 5. Clean stale publish directories & Publish Self-Contained win-x64 Release Binaries
 Write-Host "`n[*] Publishing self-contained win-x64 release output..." -ForegroundColor Yellow
+$publishOutDir = Join-Path $rootDir "src\JGF.Desktop\bin\Release\net8.0-windows\win-x64\publish"
+$legacyPublishDir = Join-Path $rootDir "src\JGF.Desktop\bin\Release\net8.0-windows\publish"
+if (Test-Path $publishOutDir) { Remove-Item $publishOutDir -Recurse -Force }
+if (Test-Path $legacyPublishDir) { Remove-Item $legacyPublishDir -Recurse -Force }
+
 $desktopProj = Join-Path $rootDir "src\JGF.Desktop\JGF.Desktop.csproj"
 & $dotnetPath publish $desktopProj -c $Configuration /p:PublishProfile=win-x64 --nologo
 if ($LASTEXITCODE -ne 0) {
     Write-Error "dotnet publish failed with exit code $LASTEXITCODE."
     exit $LASTEXITCODE
 }
-Write-Host "[+] Application binaries successfully published." -ForegroundColor Green
+Get-ChildItem -Path $publishOutDir -Filter "*.pdb" -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
+Write-Host "[+] Application binaries successfully published to $publishOutDir." -ForegroundColor Green
 
 # 6. Ensure Releases directory exists
 $releasesDir = Join-Path $rootDir "Releases"
@@ -112,26 +118,41 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-# 9. Verify and Output Summary
+# 9. Create Standardized Setup Copy & Portable ZIP Fallback
+$serverInstaller = Join-Path $releasesDir "JGF-Server-Setup-$Version.exe"
+$clientInstaller = Join-Path $releasesDir "JGF-Client-Setup-$Version.exe"
+$standardSetup = Join-Path $releasesDir "JGF_Setup_v$Version.exe"
+$portableZip = Join-Path $releasesDir "JGF_Portable_v$Version.zip"
+
+if (Test-Path $serverInstaller) {
+    Copy-Item $serverInstaller $standardSetup -Force
+}
+
+Write-Host "`n[*] Creating self-contained Portable ZIP fallback..." -ForegroundColor Yellow
+if (Test-Path $portableZip) { Remove-Item $portableZip -Force }
+Compress-Archive -Path (Join-Path $publishOutDir "*") -DestinationPath $portableZip -CompressionLevel Optimal
+Write-Host "[+] Portable ZIP created: $portableZip" -ForegroundColor Green
+
+# 10. Verify and Output Summary
 Write-Host "`n==========================================================" -ForegroundColor Cyan
 Write-Host "                BUILD ARTIFACTS SUMMARY                   " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
-$serverInstaller = Join-Path $releasesDir "JGF-Server-Setup-$Version.exe"
-$clientInstaller = Join-Path $releasesDir "JGF-Client-Setup-$Version.exe"
-
-$artifacts = @($serverInstaller, $clientInstaller) | Where-Object { Test-Path $_ } | ForEach-Object {
+$artifacts = @($standardSetup, $serverInstaller, $clientInstaller, $portableZip) | Where-Object { Test-Path $_ } | ForEach-Object {
     $item = Get-Item $_
     $hash = (Get-FileHash -Path $_ -Algorithm SHA256).Hash
+    $role = if ($item.Name -like "*Portable*") { "Portable ZIP Fallback (Self-Contained)" }
+            elseif ($item.Name -like "*Client*") { "PC2 (Counter 2 Client)" }
+            else { "PC1 (Server + Counter 1)" }
     [PSCustomObject]@{
         "Installer Package" = $item.Name
         "Size (MB)"         = [Math]::Round($item.Length / 1MB, 2)
-        "Target Role"       = if ($item.Name -like "*Server*") { "PC1 (Server + Counter 1)" } else { "PC2 (Counter 2 Client)" }
+        "Target Role"       = $role
         "SHA256 Checksum"   = $hash
     }
 }
 
 $artifacts | Format-Table -AutoSize
 Write-Host "Output Directory: $releasesDir" -ForegroundColor Green
-Write-Host "`nAll installers successfully built and ready for deployment!" -ForegroundColor Cyan
+Write-Host "`nAll installers and portable packages successfully built and ready for deployment!" -ForegroundColor Cyan
 

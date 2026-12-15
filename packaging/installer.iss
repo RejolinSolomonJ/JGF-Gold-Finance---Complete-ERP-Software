@@ -41,7 +41,7 @@ RestartApplications=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Dirs]
 ; Durable ProgramData directories preserved across all updates and never uninstalled
@@ -134,6 +134,13 @@ begin
   JsonContent := '{' + #13#10 +
     '  "ConnectionStrings": {' + #13#10 +
     '    "DefaultConnection": "Host=' + Host + ';Port=' + Port + ';Database=' + Database + ';Username=' + Username + ';Password=' + Password + ';SSL Mode=Prefer;Timeout=5;Command Timeout=15;"' + #13#10 +
+    '  },' + #13#10 +
+    '  "Licensing": {' + #13#10 +
+    '    "Enabled": false' + #13#10 +
+    '  },' + #13#10 +
+    '  "Backup": {' + #13#10 +
+    '    "AutoIntervalMinutes": 30,' + #13#10 +
+    '    "BackupOnClose": true' + #13#10 +
     '  },' + #13#10 +
     '  "Serilog": {' + #13#10 +
     '    "MinimumLevel": "Information"' + #13#10 +

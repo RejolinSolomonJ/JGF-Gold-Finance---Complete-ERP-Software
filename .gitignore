@@ -33,5 +33,6 @@ CustomerPhotos/
 *.sql
 *.xlsx
 Releases/*.exe
+Releases/JGF_Portable_*.zip
 publish/
 
