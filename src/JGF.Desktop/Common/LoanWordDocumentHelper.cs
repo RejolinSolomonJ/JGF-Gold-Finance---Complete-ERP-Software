@@ -85,9 +85,13 @@ public static class LoanWordDocumentHelper
             addressParts.Add(customer.Pincode.Trim());
         var fullAddress = addressParts.Count > 0 ? string.Join(", ", addressParts) : "________________";
 
-        var jewelDetails = items.Count > 0
-            ? string.Join(", ", items.Select(i => $"{(string.IsNullOrWhiteSpace(i.Description) ? (i.JewelType?.Name ?? "Gold") : i.Description.Trim())} ({i.Quantity})"))
+        var conciseJewelDetails = items.Count > 0
+            ? string.Join(", ", items.Select(i => $"{GetShortJewelName(i)} ({i.Quantity})"))
             : $"Gold Ornament ({totalQty})";
+
+        var wordsAmountClean = wordsAmount.EndsWith(" Rupees Only", StringComparison.OrdinalIgnoreCase)
+            ? wordsAmount[..^" Rupees Only".Length] + " Only"
+            : wordsAmount;
 
         // Open docx package and update word/document.xml
         using (var zip = ZipFile.Open(targetPath, ZipArchiveMode.Update))
@@ -143,14 +147,18 @@ public static class LoanWordDocumentHelper
                     // 4. உறுப்பினர் எண்: ……………………… ஊர்: ………………………………………………
                     if (pText.Contains("உறுப்பினர் எண்:") && pText.Contains("ஊர்:"))
                     {
-                        ReplaceRunText(tNodes, pText, $"உறுப்பினர் எண்: {customer.Code}                ஊர்: {fullAddress}");
+                        var lineText = $"உறுப்பினர் எண்: {customer.Code}                ஊர்: {fullAddress}";
+                        ReplaceRunText(tNodes, pText, lineText);
+                        ApplyCompactParagraphFit(p, tNodes, lineText.Length > 72 ? "15" : (lineText.Length > 58 ? "16" : "18"), before: "20", after: "40", line: "250");
                         continue;
                     }
 
                     // 5. திரு/திருமதி: …………………………………………… மகன்/மகள்/கணவர்/மனைவி: ……………………………………………
                     if (pText.Contains("திரு/திருமதி:") && pText.Contains("மகன்/மகள்/கணவர்/மனைவி:"))
                     {
-                        ReplaceRunText(tNodes, pText, $"திரு/திருமதி: {customer.Name}   மகன்/மகள்/கணவர்/மனைவி: {guardian}");
+                        var lineText = $"திரு/திருமதி: {customer.Name}   மகன்/மகள்/கணவர்/மனைவி: {guardian}";
+                        ReplaceRunText(tNodes, pText, lineText);
+                        ApplyCompactParagraphFit(p, tNodes, lineText.Length > 68 ? "15" : (lineText.Length > 54 ? "16" : "18"), before: "20", after: "40", line: "250");
                         continue;
                     }
 
@@ -160,10 +168,11 @@ public static class LoanWordDocumentHelper
                         foreach (var tn in tNodes)
                         {
                             if (tn.Value.Contains("(Rupees …………………………………………………………)"))
-                                tn.Value = tn.Value.Replace("(Rupees …………………………………………………………)", $"(Rupees {wordsAmount})");
+                                tn.Value = tn.Value.Replace("(Rupees …………………………………………………………)", $"(Rupees {wordsAmountClean})");
                             if (tn.Value.Contains("தொகை ரூபாய் ………………………"))
                                 tn.Value = tn.Value.Replace("தொகை ரூபாய் ………………………", $"தொகை ரூபாய் ₹ {loan.LoanAmount:N2} /-");
                         }
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "20", after: "60", line: "260");
                         continue;
                     }
 
@@ -172,6 +181,7 @@ public static class LoanWordDocumentHelper
                     {
                         var newText = pText.Replace("திரு/திருமதி …………………………", $"திரு/திருமதி {nominee}");
                         ReplaceRunText(tNodes, pText, newText);
+                        ApplyCompactParagraphFit(p, tNodes, nominee.Length > 26 ? "16" : null, before: "20", after: "60", line: "260");
                         continue;
                     }
 
@@ -181,14 +191,18 @@ public static class LoanWordDocumentHelper
                         var nomineeDisplay = string.IsNullOrWhiteSpace(loan.NomineeRelationship)
                             ? nominee
                             : $"{nominee} ({loan.NomineeRelationship.Trim()})";
-                        ReplaceRunText(tNodes, pText, $"Nominee Name : {nomineeDisplay}");
+                        var lineText = $"Nominee Name : {nomineeDisplay}";
+                        ReplaceRunText(tNodes, pText, lineText);
+                        ApplyCompactParagraphFit(p, tNodes, lineText.Length > 36 ? "16" : "18", before: "0", after: "0", line: "220");
                         continue;
                     }
 
                     // 9. Name : (Office copy & Customer slip)
                     if (trimmed.StartsWith("Name :", StringComparison.Ordinal))
                     {
-                        ReplaceRunText(tNodes, pText, $"Name : {customer.Name}");
+                        var lineText = $"Name : {customer.Name}";
+                        ReplaceRunText(tNodes, pText, lineText);
+                        ApplyCompactParagraphFit(p, tNodes, lineText.Length > 32 ? "16" : "18", before: "0", after: "0", line: "220");
                         continue;
                     }
 
@@ -196,6 +210,7 @@ public static class LoanWordDocumentHelper
                     if (trimmed.StartsWith("Loan No :", StringComparison.Ordinal) && !pText.Contains(loan.LoanNumber))
                     {
                         ReplaceRunText(tNodes, pText, $"Loan No : {loan.LoanNumber}");
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "0", after: "0", line: "220");
                         continue;
                     }
 
@@ -203,6 +218,7 @@ public static class LoanWordDocumentHelper
                     if (trimmed.StartsWith("Amount :", StringComparison.Ordinal))
                     {
                         ReplaceRunText(tNodes, pText, $"Amount : ₹ {loan.LoanAmount:N2} /-");
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "0", after: "0", line: "220");
                         continue;
                     }
 
@@ -210,6 +226,7 @@ public static class LoanWordDocumentHelper
                     if (trimmed.StartsWith("Loan Date :", StringComparison.Ordinal) && !pText.Contains(loan.PledgeDate.ToString("dd-MM-yyyy")))
                     {
                         ReplaceRunText(tNodes, pText, $"Loan Date : {loan.PledgeDate:dd-MM-yyyy}");
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "0", after: "0", line: "220");
                         continue;
                     }
 
@@ -217,30 +234,38 @@ public static class LoanWordDocumentHelper
                     if (trimmed.StartsWith("Customer ID :", StringComparison.Ordinal) && !pText.Contains(customer.Code))
                     {
                         ReplaceRunText(tNodes, pText, $"Customer ID : {customer.Code}");
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "0", after: "0", line: "220");
                         continue;
                     }
 
                     // 14. Address : and Scheme :
                     if (pText.Contains("Address :") && pText.Contains("Scheme :"))
                     {
-                        ReplaceRunText(tNodes, pText, $"Address : {customer.Name}, {fullAddress}  |  Scheme : {scheme.Name}");
+                        var lineText = $"Address : {customer.Name}, {fullAddress}  |  Scheme : {scheme.Name}";
+                        ReplaceRunText(tNodes, pText, lineText);
+                        ApplyCompactParagraphFit(p, tNodes, lineText.Length > 85 ? "14" : (lineText.Length > 62 ? "16" : "18"), before: "0", after: "0", line: "210");
                         continue;
                     }
                     else if (trimmed.StartsWith("Address :", StringComparison.Ordinal))
                     {
-                        ReplaceRunText(tNodes, pText, $"Address : {fullAddress}");
+                        var lineText = $"Address : {fullAddress}";
+                        ReplaceRunText(tNodes, pText, lineText);
+                        ApplyCompactParagraphFit(p, tNodes, lineText.Length > 75 ? "13" : (lineText.Length > 52 ? "15" : (lineText.Length > 38 ? "16" : "18")), before: "0", after: "0", line: "200");
                         continue;
                     }
                     else if (trimmed.StartsWith("Scheme :", StringComparison.Ordinal) && !pText.Contains(scheme.Name))
                     {
                         ReplaceRunText(tNodes, pText, $"Scheme : {scheme.Name}");
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "0", after: "0", line: "220");
                         continue;
                     }
 
                     // 15. Jewel Details :
                     if (trimmed.StartsWith("Jewel Details :", StringComparison.Ordinal))
                     {
-                        ReplaceRunText(tNodes, pText, $"Jewel Details : {jewelDetails}");
+                        var lineText = $"Jewel Details : {conciseJewelDetails}";
+                        ReplaceRunText(tNodes, pText, lineText);
+                        ApplyCompactParagraphFit(p, tNodes, lineText.Length > 85 ? "12" : (lineText.Length > 58 ? "14" : (lineText.Length > 40 ? "16" : "17")), before: "0", after: "0", line: "200");
                         continue;
                     }
 
@@ -248,6 +273,7 @@ public static class LoanWordDocumentHelper
                     if (trimmed.StartsWith("Ph :", StringComparison.Ordinal) && !pText.Contains(customer.Phone))
                     {
                         ReplaceRunText(tNodes, pText, $"Ph : {customer.Phone}");
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "0", after: "0", line: "200");
                         continue;
                     }
 
@@ -255,6 +281,7 @@ public static class LoanWordDocumentHelper
                     if (trimmed.StartsWith("Total Qty :", StringComparison.Ordinal))
                     {
                         ReplaceRunText(tNodes, pText, $"Total Qty : {totalQty}");
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "0", after: "0", line: "200");
                         continue;
                     }
 
@@ -262,6 +289,7 @@ public static class LoanWordDocumentHelper
                     if (trimmed.StartsWith("Gross Weight :", StringComparison.Ordinal))
                     {
                         ReplaceRunText(tNodes, pText, $"Gross Weight : {totalGross:F3} g");
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "0", after: "0", line: "200");
                         continue;
                     }
 
@@ -269,6 +297,7 @@ public static class LoanWordDocumentHelper
                     if (trimmed.StartsWith("Net Weight :", StringComparison.Ordinal))
                     {
                         ReplaceRunText(tNodes, pText, $"Net Weight : {totalNet:F3} g");
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "0", after: "0", line: "200");
                         continue;
                     }
 
@@ -276,6 +305,7 @@ public static class LoanWordDocumentHelper
                     if (pText.Contains("திருப்ப வேண்டிய கடைசி தேதி :") && !pText.Contains(loan.MaturityDate.ToString("dd-MM-yyyy")))
                     {
                         ReplaceRunText(tNodes, pText, $"திருப்ப வேண்டிய கடைசி தேதி : {loan.MaturityDate:dd-MM-yyyy}");
+                        ApplyCompactParagraphFit(p, tNodes, null, before: "0", after: "0", line: "210");
                         continue;
                     }
 
@@ -288,7 +318,11 @@ public static class LoanWordDocumentHelper
                     }
                 }
 
-                // Populate Table 1 (Jewel items table in Office Copy)
+                // Lock Page 1 fixed boxes & explicitly start Page 2 cleanly on JEBA GOLD FINANCE heading
+                LockPageOneFixedTables(xDoc);
+                EnsureCleanTwoPageBoundary(xDoc);
+
+                // Populate Table 1 (Jewel items table in Office Copy) strictly within 1192 twips without JType
                 PopulateJewelItemsTable(xDoc, items, totalQty, totalGross, totalNet);
 
                 // Save modified XML back to docx zip entry
@@ -316,39 +350,190 @@ public static class LoanWordDocumentHelper
         }
     }
 
+    private static string GetShortJewelName(LoanItem item)
+    {
+        var raw = string.IsNullOrWhiteSpace(item.Description)
+            ? (item.JewelType?.Name ?? "Gold")
+            : item.Description.Trim();
+
+        // Strip redundant " / Tamil" suffix when compacting to keep lines strictly within box height
+        var slashIdx = raw.IndexOf(" / ", StringComparison.Ordinal);
+        if (slashIdx > 0)
+        {
+            raw = raw[..slashIdx].Trim();
+        }
+        return raw;
+    }
+
+    private static void ApplyCompactParagraphFit(XElement p, List<XElement> tNodes, string? fontSizeHalfPts, string before, string after, string line)
+    {
+        var pPr = p.Element(W + "pPr");
+        if (pPr == null)
+        {
+            pPr = new XElement(W + "pPr");
+            p.AddFirst(pPr);
+        }
+
+        var spacing = pPr.Element(W + "spacing");
+        if (spacing == null)
+        {
+            spacing = new XElement(W + "spacing");
+            pPr.Add(spacing);
+        }
+        spacing.SetAttributeValue(W + "before", before);
+        spacing.SetAttributeValue(W + "after", after);
+        spacing.SetAttributeValue(W + "line", line);
+        spacing.SetAttributeValue(W + "lineRule", "auto");
+
+        if (!string.IsNullOrEmpty(fontSizeHalfPts))
+        {
+            foreach (var r in p.Elements(W + "r"))
+            {
+                var rPr = r.Element(W + "rPr");
+                if (rPr == null)
+                {
+                    rPr = new XElement(W + "rPr");
+                    r.AddFirst(rPr);
+                }
+                SetFontSize(rPr, fontSizeHalfPts);
+            }
+        }
+    }
+
+    private static void SetFontSize(XElement rPr, string halfPts)
+    {
+        var sz = rPr.Element(W + "sz");
+        if (sz == null) { sz = new XElement(W + "sz"); rPr.Add(sz); }
+        sz.SetAttributeValue(W + "val", halfPts);
+
+        var szCs = rPr.Element(W + "szCs");
+        if (szCs == null) { szCs = new XElement(W + "szCs"); rPr.Add(szCs); }
+        szCs.SetAttributeValue(W + "val", halfPts);
+    }
+
+    private static void SetExactRowHeight(XElement row, int twips)
+    {
+        var trPr = row.Element(W + "trPr");
+        if (trPr == null) { trPr = new XElement(W + "trPr"); row.AddFirst(trPr); }
+        var trHeight = trPr.Element(W + "trHeight");
+        if (trHeight == null) { trHeight = new XElement(W + "trHeight"); trPr.Add(trHeight); }
+        trHeight.SetAttributeValue(W + "val", twips.ToString());
+        trHeight.SetAttributeValue(W + "hRule", "exact");
+    }
+
+    private static void TightenTableCellMargins(XElement table, int topBottomTwips)
+    {
+        foreach (var tcMar in table.Descendants(W + "tcMar"))
+        {
+            tcMar.Element(W + "top")?.SetAttributeValue(W + "w", topBottomTwips.ToString());
+            tcMar.Element(W + "bottom")?.SetAttributeValue(W + "w", topBottomTwips.ToString());
+        }
+    }
+
+    private static void LockPageOneFixedTables(XDocument xDoc)
+    {
+        try
+        {
+            var tables = xDoc.Descendants(W + "tbl").ToList();
+            // Table 0: Top Office info table (Name / Nominee / Address)
+            var t0 = tables.FirstOrDefault(t =>
+                t.Descendants(W + "t").Any(n => n.Value.Contains("Nominee Name")) &&
+                t.Descendants(W + "t").Any(n => n.Value.Contains("Customer ID")));
+            if (t0 != null)
+            {
+                TightenTableCellMargins(t0, 20);
+                var t0Rows = t0.Elements(W + "tr").ToList();
+                int[] t0Heights = { 340, 340, 340, 380 };
+                for (int i = 0; i < Math.Min(t0Rows.Count, t0Heights.Length); i++)
+                    SetExactRowHeight(t0Rows[i], t0Heights[i]);
+            }
+
+            // Table 3: Bottom Customer receipt slip (Jewel Details / Address / Maturity)
+            var t3 = tables.FirstOrDefault(t =>
+                t.Descendants(W + "t").Any(n => n.Value.Contains("Jewel Details")) &&
+                t.Descendants(W + "t").Any(n => n.Value.Contains("Net Weight")));
+            if (t3 != null)
+            {
+                TightenTableCellMargins(t3, 20);
+                var t3Rows = t3.Elements(W + "tr").ToList();
+                int[] t3Heights = { 300, 300, 440, 500, 300 };
+                for (int i = 0; i < Math.Min(t3Rows.Count, t3Heights.Length); i++)
+                    SetExactRowHeight(t3Rows[i], t3Heights[i]);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Non-fatal warning locking Page 1 table heights.");
+        }
+    }
+
+    private static void EnsureCleanTwoPageBoundary(XDocument xDoc)
+    {
+        try
+        {
+            // Keep Page 2 JEBA GOLD FINANCE heading cleanly anchored at top of Page 2
+            var body = xDoc.Root?.Element(W + "body");
+            if (body == null) return;
+
+            var page2Heading = body.Elements(W + "p").FirstOrDefault(p =>
+                p.Descendants(W + "lastRenderedPageBreak").Any() ||
+                (p.Descendants(W + "drawing").Any() && string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Contains("JEBA GOLD FINANCE")));
+
+            if (page2Heading != null)
+            {
+                page2Heading.Descendants(W + "lastRenderedPageBreak").Remove();
+                var pPr = page2Heading.Element(W + "pPr");
+                if (pPr == null) { pPr = new XElement(W + "pPr"); page2Heading.AddFirst(pPr); }
+                if (pPr.Element(W + "pageBreakBefore") == null)
+                    pPr.AddFirst(new XElement(W + "pageBreakBefore"));
+            }
+        }
+        catch { }
+    }
+
     private static void PopulateJewelItemsTable(XDocument xDoc, List<LoanItem> items, int totalQty, decimal totalGross, decimal totalNet)
     {
         try
         {
             var tables = xDoc.Descendants(W + "tbl").ToList();
-            // Find the jewel items table (contains headers: Jewel Name, JType, Qty, G.Weight, N.Weight)
+            // Find the jewel items table (contains headers: Jewel Name, G.Weight, N.Weight)
             var jewelTable = tables.FirstOrDefault(t =>
                 t.Descendants(W + "t").Any(tNode => tNode.Value.Contains("Jewel Name")) &&
                 t.Descendants(W + "t").Any(tNode => tNode.Value.Contains("G.Weight")));
 
             if (jewelTable == null) return;
 
-            var rows = jewelTable.Descendants(W + "tr").ToList();
+            // Remove JType column (col 1) from tblGrid, header row, and totals row so Jewel Name gets full 5943 dxa width
+            var tblGrid = jewelTable.Element(W + "tblGrid");
+            var gridCols = tblGrid?.Elements(W + "gridCol").ToList();
+            if (gridCols != null && gridCols.Count >= 5)
+            {
+                gridCols[0].SetAttributeValue(W + "w", "5943");
+                gridCols[1].Remove();
+            }
+
+            var rows = jewelTable.Elements(W + "tr").ToList();
             if (rows.Count < 2) return;
 
-            // Row 0 is header (5 columns), middle rows may be merged spacer rows, Last row is Totals row
             var headerRow = rows[0];
-            var existingDataRow = rows.Count >= 3 && rows[1].Descendants(W + "tc").Count() >= 5 ? rows[1] : null;
-            var totalsRow = rows.Last();
-
-            // Build a 5-column data row prototype: use existing unmerged data row if present, else clone header row & unbold
-            XElement templateRow;
-            if (existingDataRow != null)
+            var headerCells = headerRow.Elements(W + "tc").ToList();
+            if (headerCells.Count >= 5)
             {
-                templateRow = new XElement(existingDataRow);
+                headerCells[0].Element(W + "tcPr")?.Element(W + "tcW")?.SetAttributeValue(W + "w", "5943");
+                headerCells[1].Remove(); // Remove JType header column
             }
-            else
+
+            var totalsRow = rows.Last();
+            var totalsCells = totalsRow.Elements(W + "tc").ToList();
+            if (totalsCells.Count == 4)
             {
-                templateRow = new XElement(headerRow);
-                templateRow.Descendants(W + "b").Remove();
-                templateRow.Descendants(W + "bCs").Remove();
-                var trHeight = templateRow.Descendants(W + "trHeight").FirstOrDefault();
-                if (trHeight != null) trHeight.SetAttributeValue(W + "val", "280");
+                int[] totWidths = { 5943, 800, 1722, 2145 };
+                for (int c = 0; c < 4; c++)
+                {
+                    var tcPr = totalsCells[c].Element(W + "tcPr");
+                    tcPr?.Element(W + "gridSpan")?.Remove();
+                    tcPr?.Element(W + "tcW")?.SetAttributeValue(W + "w", totWidths[c].ToString());
+                }
             }
 
             // Clear existing middle rows between header and totals
@@ -357,23 +542,71 @@ public static class LoanWordDocumentHelper
                 rows[i].Remove();
             }
 
+            // Strictly reserve exact box height = 1192 twips so Page 1 NEVER expands
+            const int BoxHeightTwips = 1192;
+
+            // Build display entries; if > 8 items, pair excess entries so every item fits cleanly inside 1192 twips
+            var displayRows = new List<(string Name, string Qty, string GWt, string NWt)>();
             if (items.Count == 0)
             {
-                // Insert one generic row
-                var newRow = new XElement(templateRow);
-                SetRowCells(newRow, "Gold Jewel", "Gold", totalQty.ToString(), $"{totalGross:F3}", $"{totalNet:F3}");
-                totalsRow.AddBeforeSelf(newRow);
+                displayRows.Add(("Gold Jewel", totalQty.ToString(), $"{totalGross:F3}", $"{totalNet:F3}"));
             }
-            else
+            else if (items.Count <= 8)
             {
                 foreach (var item in items)
                 {
-                    var newRow = new XElement(templateRow);
-                    var jType = item.JewelType?.Name ?? "Gold";
-                    var name = string.IsNullOrWhiteSpace(item.Description) ? jType : item.Description;
-                    SetRowCells(newRow, name, jType, item.Quantity.ToString(), $"{item.GrossWeight:F3}", $"{item.NetWeight:F3}");
-                    totalsRow.AddBeforeSelf(newRow);
+                    var name = GetShortJewelName(item);
+                    if (name.Length > 52) name = name[..51] + "…";
+                    displayRows.Add((name, item.Quantity.ToString(), $"{item.GrossWeight:F3}", $"{item.NetWeight:F3}"));
                 }
+            }
+            else
+            {
+                for (int i = 0; i < items.Count; i += 2)
+                {
+                    var a = items[i];
+                    if (i + 1 < items.Count)
+                    {
+                        var b = items[i + 1];
+                        var comboName = $"{GetShortJewelName(a)} ({a.Quantity}) + {GetShortJewelName(b)} ({b.Quantity})";
+                        if (comboName.Length > 62) comboName = comboName[..61] + "…";
+                        displayRows.Add((comboName, (a.Quantity + b.Quantity).ToString(), $"{(a.GrossWeight + b.GrossWeight):F3}", $"{(a.NetWeight + b.NetWeight):F3}"));
+                    }
+                    else
+                    {
+                        displayRows.Add((GetShortJewelName(a), a.Quantity.ToString(), $"{a.GrossWeight:F3}", $"{a.NetWeight:F3}"));
+                    }
+                }
+            }
+
+            int count = displayRows.Count;
+            int rowHeight = count <= 4 ? 280 : (BoxHeightTwips / count);
+            string fontSize = count <= 2 ? "18" : (count == 3 ? "17" : (count <= 5 ? "15" : (count <= 6 ? "13" : "11")));
+            int padTopBot = count <= 4 ? 15 : 0;
+            int usedHeight = 0;
+
+            for (int i = 0; i < count; i++)
+            {
+                var r = CreateFourColumnDataRow(
+                    headerRow,
+                    displayRows[i].Name,
+                    displayRows[i].Qty,
+                    displayRows[i].GWt,
+                    displayRows[i].NWt,
+                    rowHeight,
+                    fontSize,
+                    padTopBot,
+                    isFirstRow: i == 0);
+                totalsRow.AddBeforeSelf(r);
+                usedHeight += rowHeight;
+            }
+
+            // Fill remaining vertical space inside the fixed 1192-twip box so height stays identical to blank template
+            int remaining = BoxHeightTwips - usedHeight;
+            if (remaining >= 20)
+            {
+                var filler = CreateFourColumnDataRow(headerRow, "", "", "", "", remaining, "14", 0, isFirstRow: false);
+                totalsRow.AddBeforeSelf(filler);
             }
 
             // Ensure totals row values are updated (handling split runs safely)
@@ -396,31 +629,84 @@ public static class LoanWordDocumentHelper
         }
     }
 
-    private static void SetRowCells(XElement row, string jewelName, string jType, string qty, string gWt, string nWt)
+    private static XElement CreateFourColumnDataRow(
+        XElement headerRowPrototype,
+        string jewelName,
+        string qty,
+        string gWt,
+        string nWt,
+        int heightTwips,
+        string fontSizeHalfPts,
+        int padTopBottomTwips,
+        bool isFirstRow)
     {
-        var cells = row.Descendants(W + "tc").ToList();
-        if (cells.Count >= 5)
-        {
-            SetCellText(cells[0], jewelName);
-            SetCellText(cells[1], jType);
-            SetCellText(cells[2], qty);
-            SetCellText(cells[3], gWt);
-            SetCellText(cells[4], nWt);
-        }
-    }
+        var newRow = new XElement(headerRowPrototype);
+        newRow.Descendants(W + "b").Remove();
+        newRow.Descendants(W + "bCs").Remove();
 
-    private static void SetCellText(XElement cell, string text)
-    {
-        var tNodes = cell.Descendants(W + "t").ToList();
-        if (tNodes.Count > 0)
+        SetExactRowHeight(newRow, heightTwips);
+
+        var cells = newRow.Elements(W + "tc").ToList();
+        int[] widths = { 5943, 800, 1722, 2145 };
+        string[] values = { jewelName, qty, gWt, nWt };
+
+        for (int i = 0; i < Math.Min(cells.Count, 4); i++)
         {
-            tNodes[0].Value = text;
-            for (int i = 1; i < tNodes.Count; i++) tNodes[i].Value = string.Empty;
+            var cell = cells[i];
+            var tcPr = cell.Element(W + "tcPr");
+            if (tcPr == null) { tcPr = new XElement(W + "tcPr"); cell.AddFirst(tcPr); }
+            tcPr.Element(W + "tcW")?.SetAttributeValue(W + "w", widths[i].ToString());
+            tcPr.Element(W + "shd")?.Remove(); // Remove header background shading on data rows
+
+            var tcBorders = tcPr.Element(W + "tcBorders");
+            if (tcBorders != null)
+            {
+                tcBorders.Element(W + "top")?.SetAttributeValue(W + "val", isFirstRow ? "single" : "none");
+                tcBorders.Element(W + "bottom")?.SetAttributeValue(W + "val", "none");
+            }
+
+            var tcMar = tcPr.Element(W + "tcMar");
+            if (tcMar != null)
+            {
+                tcMar.Element(W + "top")?.SetAttributeValue(W + "w", padTopBottomTwips.ToString());
+                tcMar.Element(W + "bottom")?.SetAttributeValue(W + "w", padTopBottomTwips.ToString());
+            }
+
+            var p = cell.Element(W + "p");
+            if (p != null)
+            {
+                var tNodes = p.Descendants(W + "t").ToList();
+                if (tNodes.Count > 0)
+                {
+                    tNodes[0].Value = values[i];
+                    for (int t = 1; t < tNodes.Count; t++) tNodes[t].Value = string.Empty;
+                }
+                else
+                {
+                    p.Add(new XElement(W + "r", new XElement(W + "t", values[i])));
+                    tNodes = p.Descendants(W + "t").ToList();
+                }
+
+                var lineVal = Math.Max(140, heightTwips - (padTopBottomTwips * 2) - 10).ToString();
+                var pPr = p.Element(W + "pPr");
+                if (pPr == null) { pPr = new XElement(W + "pPr"); p.AddFirst(pPr); }
+                var spacing = pPr.Element(W + "spacing");
+                if (spacing == null) { spacing = new XElement(W + "spacing"); pPr.Add(spacing); }
+                spacing.SetAttributeValue(W + "before", "0");
+                spacing.SetAttributeValue(W + "after", "0");
+                spacing.SetAttributeValue(W + "line", lineVal);
+                spacing.SetAttributeValue(W + "lineRule", heightTwips < 240 ? "exact" : "auto");
+
+                foreach (var r in p.Elements(W + "r"))
+                {
+                    var rPr = r.Element(W + "rPr");
+                    if (rPr == null) { rPr = new XElement(W + "rPr"); r.AddFirst(rPr); }
+                    SetFontSize(rPr, fontSizeHalfPts);
+                }
+            }
         }
-        else
-        {
-            cell.Add(new XElement(W + "p", new XElement(W + "r", new XElement(W + "t", text))));
-        }
+
+        return newRow;
     }
 
     public static string? FindWinWordExe()

@@ -319,15 +319,19 @@ public class JlReportAndDashboardTests
     [Fact]
     public async Task ExportLiveDatabaseToFile()
     {
-        var connStr = "Host=localhost;Port=5432;Database=jgf_db;Username=jgf_app;Password=JgfSecure_AppPassword2026!;";
+        using var seedCtx = CreateInMemoryContext();
         var options = new DbContextOptionsBuilder<JgfDbContext>()
-            .UseNpgsql(connStr)
+            .UseInMemoryDatabase($"JGF_ExcelExport_{Guid.NewGuid():N}")
             .Options;
+        await using (var ctx = new JgfDbContext(options))
+        {
+            ctx.Schemes.Add(new Scheme { Code = "S1", Name = "Standard 12%", InterestRatePerMonth = 1.0m, MaxTenureMonths = 12 });
+            ctx.Customers.Add(new Customer { Code = "C001", Name = "Test Customer", Phone = "9876543210", AadhaarNumber = "123456789012", NomineeName = "Nominee" });
+            await ctx.SaveChangesAsync();
+        }
         var factory = new TestExportContextFactory(options);
         var exportService = new ExcelExportService(factory);
         var bytes = await exportService.ExportFullDatabaseToExcelAsync();
-        var outputPath = @"c:\Users\Rejolin Solomon J\Downloads\JGF Finance Software\JGF_Database_Export.xlsx";
-        await File.WriteAllBytesAsync(outputPath, bytes);
         bytes.Length.Should().BeGreaterThan(2000);
     }
 
