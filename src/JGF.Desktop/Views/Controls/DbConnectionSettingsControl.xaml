@@ -62,8 +62,8 @@
 
             <!-- Actions -->
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-                <Button Content="⚡ Test Connection" Background="#1565C0" FontWeight="Bold" Width="140" Height="36" Click="OnTestConnectionClick"/>
-                <Button Content="💾 Save Settings" Background="#2E7D32" FontWeight="Bold" Width="130" Height="36" Click="OnSaveConnectionClick"/>
+                <Button Content="⚡ Test Connection" Background="#1565C0" FontWeight="Bold" Width="170" Height="36" Margin="0,0,8,0" Click="OnTestConnectionClick"/>
+                <Button Content="💾 Save Settings" Background="#2E7D32" FontWeight="Bold" Width="150" Height="36" Click="OnSaveConnectionClick"/>
             </StackPanel>
         </StackPanel>
     </Grid>

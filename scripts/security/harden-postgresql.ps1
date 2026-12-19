@@ -125,8 +125,7 @@ if ($pgService) {
     } else {
         Start-Service -Name $pgService.Name -ErrorAction SilentlyContinue
     }
-    Start-Sleep -Seconds 2
-    Write-Host "[+] PostgreSQL service ($($pgService.Name)) is active." -ForegroundColor Green
+    Write-Host "[+] PostgreSQL service ($($pgService.Name)) restart issued." -ForegroundColor Green
 }
 
 # 5. Provision jgf_db database and jgf_app / user_app roles automatically
@@ -137,19 +136,24 @@ $psqlExe = @(
     "C:\Program Files\PostgreSQL\15\bin\psql.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
+$logDir = "C:\ProgramData\JGF\Logs"
+New-Item -ItemType Directory -Path $logDir -Force -ErrorAction SilentlyContinue | Out-Null
+$hardenLog = Join-Path $logDir "harden-postgresql.log"
+
+$safeAppPassword = $AppPassword.Replace("'", "''")
 $roleSqlPath = Join-Path $PSScriptRoot "create_jgf_app_role.sql"
 $roleSql = @"
 DO `$`$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'jgf_app') THEN
-        CREATE ROLE jgf_app WITH LOGIN PASSWORD '$AppPassword' CREATEDB;
+        CREATE ROLE jgf_app WITH LOGIN PASSWORD '$safeAppPassword' CREATEDB;
     ELSE
-        ALTER ROLE jgf_app WITH PASSWORD '$AppPassword' CREATEDB;
+        ALTER ROLE jgf_app WITH PASSWORD '$safeAppPassword' CREATEDB;
     END IF;
     IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'user_app') THEN
-        CREATE ROLE user_app WITH LOGIN PASSWORD '$AppPassword' CREATEDB;
+        CREATE ROLE user_app WITH LOGIN PASSWORD '$safeAppPassword' CREATEDB;
     ELSE
-        ALTER ROLE user_app WITH PASSWORD '$AppPassword' CREATEDB;
+        ALTER ROLE user_app WITH PASSWORD '$safeAppPassword' CREATEDB;
     END IF;
 END
 `$`$;
@@ -157,15 +161,41 @@ END
 [System.IO.File]::WriteAllText($roleSqlPath, $roleSql, [System.Text.UTF8Encoding]::new($false))
 
 if ($psqlExe) {
-    $env:PGPASSWORD = $PgPassword
     try {
-        & $psqlExe -h 127.0.0.1 -U postgres -d postgres -f $roleSqlPath | Out-Null
-        $dbExists = & $psqlExe -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='jgf_db'" 2>$null
-        if ($dbExists -ne "1") {
-            & $psqlExe -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE jgf_db OWNER jgf_app;" | Out-Null
+        # Wait up to 15 seconds for PostgreSQL to accept connections after restart,
+        # trying supplied $PgPassword first and falling back to default 'postgres' if Box 1 was customized.
+        $activePgPass = $null
+        for ($attempt = 0; $attempt -lt 15; $attempt++) {
+            foreach ($candidatePass in @($PgPassword, "postgres") | Select-Object -Unique) {
+                $env:PGPASSWORD = $candidatePass
+                & $psqlExe -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT 1" *> $null
+                if ($LASTEXITCODE -eq 0) {
+                    $activePgPass = $candidatePass
+                    break
+                }
+            }
+            if ($activePgPass) { break }
+            Start-Sleep -Seconds 1
         }
-        $dbSetupSqlPath = Join-Path $PSScriptRoot "setup_jgf_db_grants.sql"
-        $dbSetupSql = @"
+
+        if (-not $activePgPass) {
+            $errMsg = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] ERROR: Could not authenticate to PostgreSQL as 'postgres'."
+            Add-Content -Path $hardenLog -Value $errMsg
+            Write-Warning $errMsg
+        }
+        else {
+            $env:PGPASSWORD = $activePgPass
+            & $psqlExe -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f $roleSqlPath *> $null
+            if ($LASTEXITCODE -ne 0) {
+                Add-Content -Path $hardenLog -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] ERROR: create_jgf_app_role.sql failed (exit $LASTEXITCODE)."
+            }
+
+            $dbExists = & $psqlExe -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='jgf_db'" 2>$null
+            if ($dbExists -ne "1") {
+                & $psqlExe -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE jgf_db OWNER jgf_app;" | Out-Null
+            }
+            $dbSetupSqlPath = Join-Path $PSScriptRoot "setup_jgf_db_grants.sql"
+            $dbSetupSql = @"
 GRANT ALL PRIVILEGES ON DATABASE jgf_db TO jgf_app, user_app;
 GRANT ALL ON SCHEMA public TO jgf_app, user_app;
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO jgf_app, user_app;
@@ -173,11 +203,14 @@ GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO jgf_app, user_app;
 ALTER TABLE IF EXISTS "Customers" ADD COLUMN IF NOT EXISTS "NomineeName" character varying(200);
 ALTER TABLE IF EXISTS "Customers" ADD COLUMN IF NOT EXISTS "NomineeRelationship" character varying(50);
 "@
-        [System.IO.File]::WriteAllText($dbSetupSqlPath, $dbSetupSql, [System.Text.UTF8Encoding]::new($false))
-        & $psqlExe -h 127.0.0.1 -U postgres -d jgf_db -f $dbSetupSqlPath | Out-Null
-        Write-Host "[+] Database jgf_db and application roles provisioned successfully." -ForegroundColor Green
+            [System.IO.File]::WriteAllText($dbSetupSqlPath, $dbSetupSql, [System.Text.UTF8Encoding]::new($false))
+            & $psqlExe -h 127.0.0.1 -U postgres -d jgf_db -f $dbSetupSqlPath | Out-Null
+            Add-Content -Path $hardenLog -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] SUCCESS: jgf_db and jgf_app/user_app roles provisioned."
+            Write-Host "[+] Database jgf_db and application roles provisioned successfully." -ForegroundColor Green
+        }
     }
     catch {
+        Add-Content -Path $hardenLog -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] EXCEPTION: $($_.Exception.Message)"
         Write-Warning "Could not auto-run psql role setup (check postgres password if needed)."
     }
     finally {

@@ -103,9 +103,9 @@ begin
       'PostgreSQL Database & Network Security Settings',
       'Please enter the database administrative credentials and the LAN IP of PC2 (Counter 2 client).');
 
-    PgPasswordEdit := ConfigPage.Add('PostgreSQL Master Password (postgres user):', True);
+    PgPasswordEdit := ConfigPage.Add('Existing PostgreSQL Master Password (postgres user - keep "postgres" if unchanged):', True);
     Pc2IpEdit := ConfigPage.Add('PC2 Client LAN IP Address (Counter 2):', False);
-    AppPasswordEdit := ConfigPage.Add('JGF Application Database Password (jgf_app):', True);
+    AppPasswordEdit := ConfigPage.Add('Set JGF Database Password (for jgf_app):', True);
 
     ConfigPage.Values[PgPasswordEdit] := 'postgres';
     ConfigPage.Values[Pc2IpEdit] := '192.168.1.101';
