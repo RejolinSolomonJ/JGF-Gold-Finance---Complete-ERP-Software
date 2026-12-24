@@ -90,39 +90,71 @@ public partial class SchemeMasterControl : UserControl
             return;
         }
 
-        if (_selectedScheme == null)
+        try
         {
-            var scheme = new Scheme
+            var code = TxtSchemeCode.Text.Trim();
+            var name = TxtSchemeName.Text.Trim();
+
+            if (_selectedScheme == null && GridSchemes.ItemsSource is IEnumerable<Scheme> existingList)
             {
-                Code = TxtSchemeCode.Text.Trim(),
-                Name = TxtSchemeName.Text.Trim(),
-                InterestMethod = InterestMethod.Simple,
-                InterestRate = rate,
-                InterestRatePerMonth = rate,
-                PenalRate = penal,
-                MaxLtvPercentage = ltv,
-                TenureMonths = tenure > 0 ? tenure : 12,
-                GracePeriodDays = grace
-            };
-            await _schemeService.CreateSchemeAsync(scheme);
-            MessageBox.Show("Scheme created successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                var match = existingList.FirstOrDefault(s => string.Equals(s.Code, code, StringComparison.OrdinalIgnoreCase));
+                if (match != null)
+                {
+                    var updateExisting = MessageBox.Show(
+                        $"A scheme with Code '{match.Code}' ('{match.Name}') already exists.\n\nDo you want to update that existing scheme with these values?",
+                        "Existing Scheme Found",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question);
+                    if (updateExisting != MessageBoxResult.Yes) return;
+                    _selectedScheme = match;
+                }
+            }
+
+            if (_selectedScheme == null)
+            {
+                var scheme = new Scheme
+                {
+                    Code = code,
+                    Name = name,
+                    InterestMethod = InterestMethod.Simple,
+                    InterestRate = rate,
+                    InterestRatePerMonth = rate,
+                    PenalRate = penal,
+                    PenalInterestRatePerMonth = penal,
+                    MaxLtvPercentage = ltv,
+                    TenureMonths = tenure > 0 ? tenure : 12,
+                    MaxTenureMonths = tenure > 0 ? tenure : 12,
+                    GracePeriodDays = grace,
+                    GraceDaysAfterExpiry = grace
+                };
+                await _schemeService.CreateSchemeAsync(scheme);
+                MessageBox.Show("Scheme created successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                _selectedScheme.Code = code;
+                _selectedScheme.Name = name;
+                _selectedScheme.InterestRate = rate;
+                _selectedScheme.InterestRatePerMonth = rate;
+                _selectedScheme.PenalRate = penal;
+                _selectedScheme.PenalInterestRatePerMonth = penal;
+                _selectedScheme.MaxLtvPercentage = ltv;
+                _selectedScheme.TenureMonths = tenure > 0 ? tenure : 12;
+                _selectedScheme.MaxTenureMonths = tenure > 0 ? tenure : 12;
+                _selectedScheme.GracePeriodDays = grace;
+                _selectedScheme.GraceDaysAfterExpiry = grace;
+
+                await _schemeService.UpdateSchemeAsync(_selectedScheme);
+                MessageBox.Show("Scheme updated successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+
+            await LoadSchemesAsync();
         }
-        else
+        catch (Exception ex)
         {
-            _selectedScheme.Code = TxtSchemeCode.Text.Trim();
-            _selectedScheme.Name = TxtSchemeName.Text.Trim();
-            _selectedScheme.InterestRate = rate;
-            _selectedScheme.InterestRatePerMonth = rate;
-            _selectedScheme.PenalRate = penal;
-            _selectedScheme.MaxLtvPercentage = ltv;
-            _selectedScheme.TenureMonths = tenure > 0 ? tenure : 12;
-            _selectedScheme.GracePeriodDays = grace;
-
-            await _schemeService.UpdateSchemeAsync(_selectedScheme);
-            MessageBox.Show("Scheme updated successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            MessageBox.Show($"Could not save loan scheme:\n\n{detail}", "Save Scheme Error", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-
-        await LoadSchemesAsync();
     }
 
     private async void OnDeleteSchemeClick(object sender, RoutedEventArgs e)

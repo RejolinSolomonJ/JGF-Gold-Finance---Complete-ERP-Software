@@ -51,27 +51,35 @@ public partial class JewelTypeMasterControl : UserControl
             return;
         }
 
-        if (_selected == null)
+        try
         {
-            var jt = new JewelType
+            if (_selected == null)
             {
-                Code = TxtCode.Text.Trim(),
-                Name = TxtName.Text.Trim(),
-                Description = TxtDesc.Text.Trim(),
-                IsActive = true
-            };
-            await _jewelService.CreateJewelTypeAsync(jt);
-        }
-        else
-        {
-            _selected.Code = TxtCode.Text.Trim();
-            _selected.Name = TxtName.Text.Trim();
-            _selected.Description = TxtDesc.Text.Trim();
-            await _jewelService.UpdateJewelTypeAsync(_selected);
-        }
+                var jt = new JewelType
+                {
+                    Code = TxtCode.Text.Trim(),
+                    Name = TxtName.Text.Trim(),
+                    Description = TxtDesc.Text.Trim(),
+                    IsActive = true
+                };
+                await _jewelService.CreateJewelTypeAsync(jt);
+            }
+            else
+            {
+                _selected.Code = TxtCode.Text.Trim();
+                _selected.Name = TxtName.Text.Trim();
+                _selected.Description = TxtDesc.Text.Trim();
+                await _jewelService.UpdateJewelTypeAsync(_selected);
+            }
 
-        MessageBox.Show("Saved successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
-        await LoadAsync();
+            MessageBox.Show("Saved successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            MessageBox.Show($"Could not save Jewel Type:\n\n{detail}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private async void OnDeleteClick(object sender, RoutedEventArgs e)

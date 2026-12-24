@@ -75,39 +75,47 @@ public partial class BankMasterControl : UserControl
             return;
         }
 
-        if (_selectedBank == null)
+        try
         {
-            var b = new Bank
+            if (_selectedBank == null)
             {
-                Code = TxtBankCode.Text.Trim(),
-                Name = TxtBankName.Text.Trim(),
-                Branch = TxtBranch.Text.Trim(),
-                AccountNumber = TxtAccountNo.Text.Trim(),
-                IfscCode = TxtIfsc.Text.Trim(),
-                ContactPerson = TxtContactPerson.Text.Trim(),
-                ContactPhone = TxtPhone.Text.Trim(),
-                InterestRate = rate,
-                SanctionedLimit = limit,
-                IsActive = true
-            };
-            await _bankService.CreateBankAsync(b);
-        }
-        else
-        {
-            _selectedBank.Code = TxtBankCode.Text.Trim();
-            _selectedBank.Name = TxtBankName.Text.Trim();
-            _selectedBank.Branch = TxtBranch.Text.Trim();
-            _selectedBank.AccountNumber = TxtAccountNo.Text.Trim();
-            _selectedBank.IfscCode = TxtIfsc.Text.Trim();
-            _selectedBank.ContactPerson = TxtContactPerson.Text.Trim();
-            _selectedBank.ContactPhone = TxtPhone.Text.Trim();
-            _selectedBank.InterestRate = rate;
-            _selectedBank.SanctionedLimit = limit;
-            await _bankService.UpdateBankAsync(_selectedBank);
-        }
+                var b = new Bank
+                {
+                    Code = TxtBankCode.Text.Trim(),
+                    Name = TxtBankName.Text.Trim(),
+                    Branch = TxtBranch.Text.Trim(),
+                    AccountNumber = TxtAccountNo.Text.Trim(),
+                    IfscCode = TxtIfsc.Text.Trim(),
+                    ContactPerson = TxtContactPerson.Text.Trim(),
+                    ContactPhone = TxtPhone.Text.Trim(),
+                    InterestRate = rate,
+                    SanctionedLimit = limit,
+                    IsActive = true
+                };
+                await _bankService.CreateBankAsync(b);
+            }
+            else
+            {
+                _selectedBank.Code = TxtBankCode.Text.Trim();
+                _selectedBank.Name = TxtBankName.Text.Trim();
+                _selectedBank.Branch = TxtBranch.Text.Trim();
+                _selectedBank.AccountNumber = TxtAccountNo.Text.Trim();
+                _selectedBank.IfscCode = TxtIfsc.Text.Trim();
+                _selectedBank.ContactPerson = TxtContactPerson.Text.Trim();
+                _selectedBank.ContactPhone = TxtPhone.Text.Trim();
+                _selectedBank.InterestRate = rate;
+                _selectedBank.SanctionedLimit = limit;
+                await _bankService.UpdateBankAsync(_selectedBank);
+            }
 
-        MessageBox.Show("Bank saved successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
-        await LoadBanksAsync();
+            MessageBox.Show("Bank saved successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+            await LoadBanksAsync();
+        }
+        catch (Exception ex)
+        {
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            MessageBox.Show($"Could not save bank:\n\n{detail}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private async void OnDeleteBankClick(object sender, RoutedEventArgs e)

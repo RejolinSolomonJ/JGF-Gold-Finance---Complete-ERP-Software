@@ -118,6 +118,18 @@ public class MasterDataService :
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
+        var codeNorm = scheme.Code.Trim().ToLower();
+        var existing = await context.Schemes
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Code.ToLower() == codeNorm, ct);
+        if (existing != null)
+        {
+            throw new InvalidOperationException(existing.IsDeleted
+                ? $"Scheme code '{scheme.Code}' was previously used and deleted. Please enter a different unique Scheme Code."
+                : $"A loan scheme with Code '{scheme.Code}' ('{existing.Name}') already exists. Please select it from the table to update, or use a different Code.");
+        }
+
         await context.Schemes.AddAsync(scheme, ct);
         if (slabs != null && slabs.Count > 0)
         {
@@ -133,7 +145,18 @@ public class MasterDataService :
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
-        context.Schemes.Update(scheme);
+        var codeNorm = scheme.Code.Trim().ToLower();
+        var duplicate = await context.Schemes
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .AnyAsync(s => s.Id != scheme.Id && s.Code.ToLower() == codeNorm, ct);
+        if (duplicate)
+        {
+            throw new InvalidOperationException($"Another loan scheme already uses Code '{scheme.Code}'. Please choose a unique Code.");
+        }
+
+        context.Attach(scheme);
+        context.Entry(scheme).State = EntityState.Modified;
         await context.SaveChangesAsync(ct);
         return scheme;
     }
@@ -163,6 +186,18 @@ public class MasterDataService :
     {
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
+
+        var codeNorm = jewelType.Code.Trim().ToLower();
+        var existing = await context.JewelTypes
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(j => j.Code.ToLower() == codeNorm, ct);
+        if (existing != null)
+        {
+            throw new InvalidOperationException(existing.IsDeleted
+                ? $"Jewel Type code '{jewelType.Code}' was previously deleted. Please enter a different unique Code."
+                : $"A Jewel Type with Code '{jewelType.Code}' ('{existing.Name}') already exists.");
+        }
 
         await context.JewelTypes.AddAsync(jewelType, ct);
         await context.SaveChangesAsync(ct);
@@ -245,6 +280,18 @@ public class MasterDataService :
     {
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
+
+        var codeNorm = bank.Code.Trim().ToLower();
+        var existing = await context.Banks
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(b => b.Code.ToLower() == codeNorm, ct);
+        if (existing != null)
+        {
+            throw new InvalidOperationException(existing.IsDeleted
+                ? $"Bank code '{bank.Code}' was previously deleted. Please enter a different unique Code."
+                : $"A Bank with Code '{bank.Code}' ('{existing.Name}') already exists.");
+        }
 
         await context.Banks.AddAsync(bank, ct);
         await context.SaveChangesAsync(ct);
