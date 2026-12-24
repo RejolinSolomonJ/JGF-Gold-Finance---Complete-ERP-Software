@@ -6,23 +6,36 @@ using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using JGF.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace JGF.Infrastructure.Services;
 
-public class JlReportService : IJlReportService
+public class JlReportService : DbServiceBase, IJlReportService
 {
-    private readonly JgfDbContext _context;
     private readonly INumberSeriesService _numberSeries;
     private readonly IPermissionService _permissionService;
     private readonly IInterestCalculator _interestCalculator;
 
+    [ActivatorUtilitiesConstructor]
     public JlReportService(
+        IDbContextFactory<JgfDbContext> contextFactory,
+        INumberSeriesService numberSeries,
+        IPermissionService permissionService,
+        IInterestCalculator interestCalculator)
+        : base(contextFactory)
+    {
+        _numberSeries = numberSeries;
+        _permissionService = permissionService;
+        _interestCalculator = interestCalculator;
+    }
+
+    internal JlReportService(
         JgfDbContext context,
         INumberSeriesService numberSeries,
         IPermissionService permissionService,
         IInterestCalculator interestCalculator)
+        : base(context)
     {
-        _context = context;
         _numberSeries = numberSeries;
         _permissionService = permissionService;
         _interestCalculator = interestCalculator;
@@ -30,9 +43,12 @@ public class JlReportService : IJlReportService
 
     public async Task<OutstandingReportSummaryDto> GetOutstandingReportAsync(JlReportFilterDto filter, CancellationToken ct = default)
     {
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
         var today = DateOnly.FromDateTime(DateTime.Today);
 
-        var query = _context.Loans
+        var query = context.Loans
             .AsNoTracking();
 
         // Status filter: Default to active/partially paid if null
@@ -63,7 +79,7 @@ public class JlReportService : IJlReportService
                                      (l.PacketNumber != null && l.PacketNumber.ToLower().Contains(st)));
         }
 
-        var schemesById = await _context.Schemes
+        var schemesById = await context.Schemes
             .AsNoTracking()
             .Include(s => s.Slabs)
             .ToDictionaryAsync(s => s.Id, ct);
@@ -191,7 +207,10 @@ public class JlReportService : IJlReportService
 
     public async Task<LoanSummaryReportDto> GetLoanSummaryReportAsync(JlReportFilterDto filter, CancellationToken ct = default)
     {
-        var loanQuery = _context.Loans.AsNoTracking().AsQueryable();
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var loanQuery = context.Loans.AsNoTracking().AsQueryable();
 
         if (filter.FromDate.HasValue)
             loanQuery = loanQuery.Where(l => l.PledgeDate >= filter.FromDate.Value);
@@ -216,7 +235,7 @@ public class JlReportService : IJlReportService
             })
             .ToDictionaryAsync(a => a.SchemeId, ct);
 
-        var receiptQuery = _context.Receipts.AsNoTracking().AsQueryable();
+        var receiptQuery = context.Receipts.AsNoTracking().AsQueryable();
         if (filter.FromDate.HasValue)
             receiptQuery = receiptQuery.Where(r => r.Loan.PledgeDate >= filter.FromDate.Value);
         if (filter.ToDate.HasValue)
@@ -235,7 +254,7 @@ public class JlReportService : IJlReportService
             })
             .ToDictionaryAsync(a => a.SchemeId, ct);
 
-        var schemes = await _context.Schemes.AsNoTracking().OrderBy(s => s.Code).ToListAsync(ct);
+        var schemes = await context.Schemes.AsNoTracking().OrderBy(s => s.Code).ToListAsync(ct);
 
         var summaryItems = new List<LoanSummaryItemDto>();
 
@@ -282,11 +301,15 @@ public class JlReportService : IJlReportService
 
     public async Task<PledgeReportSummaryDto> GetPledgeReportAsync(JlReportFilterDto filter, CancellationToken ct = default)
     {
-        var query = _context.Loans
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var query = context.Loans
             .AsNoTracking()
             .Include(l => l.Customer)
             .Include(l => l.Scheme)
             .Include(l => l.Items)
+            .AsSplitQuery()
             .AsQueryable();
 
         if (filter.FromDate.HasValue)
@@ -336,7 +359,10 @@ public class JlReportService : IJlReportService
 
     public async Task<ReleaseReportSummaryDto> GetReleaseReportAsync(JlReportFilterDto filter, CancellationToken ct = default)
     {
-        var query = _context.Receipts
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var query = context.Receipts
             .AsNoTracking()
             .Include(r => r.Loan).ThenInclude(l => l.Customer)
             .Include(r => r.Loan).ThenInclude(l => l.Scheme)
@@ -394,12 +420,15 @@ public class JlReportService : IJlReportService
 
     public async Task<JlCashReportSummaryDto> GetJlCashReportAsync(DateOnly fromDate, DateOnly toDate, CancellationToken ct = default)
     {
-        var loans = await _context.Loans
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var loans = await context.Loans
             .AsNoTracking()
             .Where(l => l.PledgeDate >= fromDate && l.PledgeDate <= toDate)
             .ToListAsync(ct);
 
-        var receipts = await _context.Receipts
+        var receipts = await context.Receipts
             .AsNoTracking()
             .Where(r => r.ReceiptDate >= fromDate && r.ReceiptDate <= toDate)
             .ToListAsync(ct);
@@ -463,7 +492,10 @@ public class JlReportService : IJlReportService
 
     public async Task<AllStockReportSummaryDto> GetAllStockReportAsync(JlReportFilterDto filter, CancellationToken ct = default)
     {
-        var activeLoansQuery = _context.Loans
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var activeLoansQuery = context.Loans
             .AsNoTracking()
             .Include(l => l.Items).ThenInclude(i => i.JewelType)
             .Include(l => l.BankPledgeLoans)
@@ -472,8 +504,8 @@ public class JlReportService : IJlReportService
         if (filter.SchemeId.HasValue)
             activeLoansQuery = activeLoansQuery.Where(l => l.SchemeId == filter.SchemeId.Value);
 
-        var activeLoans = await activeLoansQuery.ToListAsync(ct);
-        var jewelTypes = await _context.JewelTypes.AsNoTracking().OrderBy(j => j.Code).ToListAsync(ct);
+        var activeLoans = await activeLoansQuery.AsSplitQuery().ToListAsync(ct);
+        var jewelTypes = await context.JewelTypes.AsNoTracking().OrderBy(j => j.Code).ToListAsync(ct);
 
         var items = new List<AllStockReportItemDto>();
 
@@ -551,7 +583,10 @@ public class JlReportService : IJlReportService
 
     public async Task<JlStockReportSummaryDto> GetJlStockReportAsync(JlReportFilterDto filter, CancellationToken ct = default)
     {
-        var query = _context.LoanItems
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var query = context.LoanItems
             .AsNoTracking()
             .Include(i => i.JewelType)
             .Include(i => i.Loan).ThenInclude(l => l.Customer)
@@ -630,20 +665,23 @@ public class JlReportService : IJlReportService
     {
         _permissionService.EnsurePermission(dto.UserRole, Permission.ManageVouchers);
 
-        var loan = await _context.Loans
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var loan = await context.Loans
             .Include(l => l.Customer)
             .FirstOrDefaultAsync(l => l.Id == dto.LoanId, ct)
             ?? throw new ArgumentException("Loan not found.");
 
-        var cashHead = await _context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1001", ct)
+        var cashHead = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1001", ct)
             ?? throw new InvalidOperationException("Cash account 1001 not found.");
-        var postalIncomeHead = await _context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4004", ct)
+        var postalIncomeHead = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4004", ct)
             ?? throw new InvalidOperationException("Postal Charges Recovered account 4004 not found.");
 
-        var strategy = _context.Database.CreateExecutionStrategy();
+        var strategy = context.Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async () =>
         {
-            using var tx = _context.Database.IsRelational() ? await _context.Database.BeginTransactionAsync(ct) : null;
+            using var tx = context.Database.IsRelational() ? await context.Database.BeginTransactionAsync(ct) : null;
 
             var fy = "2024-25";
             var voucherNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
@@ -682,16 +720,16 @@ public class JlReportService : IJlReportService
                 LineOrder = 2
             });
 
-            await _context.Vouchers.AddAsync(voucher, ct);
+            await context.Vouchers.AddAsync(voucher, ct);
 
             // Record loan ledger charge
-            var lastBalance = await _context.LoanLedgerEntries
+            var lastBalance = await context.LoanLedgerEntries
                 .Where(e => e.LoanId == loan.Id)
                 .OrderByDescending(e => e.EntryDate).ThenByDescending(e => e.CreatedAtUtc)
                 .Select(e => e.Balance)
                 .FirstOrDefaultAsync(ct);
 
-            await _context.LoanLedgerEntries.AddAsync(new LoanLedgerEntry
+            await context.LoanLedgerEntries.AddAsync(new LoanLedgerEntry
             {
                 LoanId = loan.Id,
                 EntryDate = dto.ChargeDate,
@@ -704,7 +742,7 @@ public class JlReportService : IJlReportService
                 Narration = $"Postal charge recovered: {dto.Narration}"
             }, ct);
 
-            await _context.SaveChangesAsync(ct);
+            await context.SaveChangesAsync(ct);
             if (tx != null) await tx.CommitAsync(ct);
 
             return voucherNumber;
@@ -713,14 +751,17 @@ public class JlReportService : IJlReportService
 
     public async Task<PostalChargeReportSummaryDto> GetPostalChargeReportAsync(JlReportFilterDto filter, CancellationToken ct = default)
     {
-        var postalHead = await _context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4004", ct);
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var postalHead = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4004", ct);
         if (postalHead == null)
         {
             return new PostalChargeReportSummaryDto(0, 0m, new List<PostalChargeItemDto>());
         }
 
         // Query vouchers that credited account 4004
-        var query = _context.Vouchers
+        var query = context.Vouchers
             .AsNoTracking()
             .Include(v => v.Lines)
             .Where(v => v.IsPosted && v.Lines.Any(l => l.LedgerHeadId == postalHead.Id && l.CreditAmount > 0))
@@ -734,7 +775,7 @@ public class JlReportService : IJlReportService
         var vouchers = await query.OrderByDescending(v => v.VoucherDate).ThenByDescending(v => v.VoucherNumber).ToListAsync(ct);
 
         var loanIds = vouchers.Where(v => v.ReferenceId.HasValue).Select(v => v.ReferenceId!.Value).Distinct().ToList();
-        var loans = await _context.Loans
+        var loans = await context.Loans
             .AsNoTracking()
             .Include(l => l.Customer)
             .Where(l => loanIds.Contains(l.Id))
@@ -775,7 +816,10 @@ public class JlReportService : IJlReportService
 
     public async Task<InterestCollectionReportSummaryDto> GetInterestCollectionReportAsync(JlReportFilterDto filter, CancellationToken ct = default)
     {
-        var query = _context.Receipts
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var query = context.Receipts
             .AsNoTracking()
             .Include(r => r.Loan).ThenInclude(l => l.Customer)
             .Include(r => r.Loan).ThenInclude(l => l.Scheme)
@@ -836,20 +880,24 @@ public class JlReportService : IJlReportService
 
     public async Task<CustomerStatementReportDto> GetCustomerStatementAsync(Guid customerId, CancellationToken ct = default)
     {
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
         var today = DateOnly.FromDateTime(DateTime.Today);
 
-        var customer = await _context.Customers
+        var customer = await context.Customers
             .AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == customerId, ct)
             ?? throw new ArgumentException("Customer not found.");
 
-        var loans = await _context.Loans
+        var loans = await context.Loans
             .AsNoTracking()
             .Include(l => l.Scheme)
             .Include(l => l.Receipts)
             .Include(l => l.LedgerEntries)
             .Where(l => l.CustomerId == customerId)
             .OrderBy(l => l.PledgeDate)
+            .AsSplitQuery()
             .ToListAsync(ct);
 
         var activeLoans = loans.Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid).ToList();

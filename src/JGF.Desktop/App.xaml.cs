@@ -187,6 +187,8 @@ public partial class App : System.Windows.Application
                             npgsqlOpts.CommandTimeout(15);
                         });
                     }, poolSize: 64);
+                    services.AddTransient<JgfDbContext>(sp =>
+                        sp.GetRequiredService<IDbContextFactory<JgfDbContext>>().CreateDbContext());
 
                     // Core Security & Auth
                     services.AddSingleton<IPasswordHasher, BCryptPasswordHasher>();
@@ -231,7 +233,11 @@ public partial class App : System.Windows.Application
                         sp.GetRequiredService<IPermissionService>()));
                     services.AddTransient<IExcelExportService>(sp => new ExcelExportService(
                         sp.GetRequiredService<IDbContextFactory<JgfDbContext>>()));
-                    services.AddTransient<IJlReportService, JlReportService>();
+                    services.AddTransient<IJlReportService>(sp => new JlReportService(
+                        sp.GetRequiredService<IDbContextFactory<JgfDbContext>>(),
+                        sp.GetRequiredService<INumberSeriesService>(),
+                        sp.GetRequiredService<IPermissionService>(),
+                        sp.GetRequiredService<IInterestCalculator>()));
                     services.AddTransient<IDashboardService>(sp => new DashboardService(
                         sp.GetRequiredService<IDbContextFactory<JgfDbContext>>(),
                         sp.GetRequiredService<IBackupService>()));
