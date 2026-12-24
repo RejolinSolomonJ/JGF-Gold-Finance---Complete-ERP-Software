@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using JGF.Application.Loans;
 using JGF.Application.Receipts;
+using JGF.Application.Security;
 using JGF.Application.Services;
 using JGF.Desktop.Common;
 using JGF.Domain.Entities;
@@ -53,6 +54,7 @@ public partial class LoanDirectoryControl : UserControl
     private readonly IReceiptService _receiptService;
     private readonly ISchemeService _schemeService;
     private readonly IInterestCalculator _interestCalculator;
+    private readonly IPasswordHasher _passwordHasher;
     private readonly User? _currentUser;
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
@@ -87,7 +89,8 @@ public partial class LoanDirectoryControl : UserControl
         IReceiptService receiptService,
         ISchemeService schemeService,
         IInterestCalculator interestCalculator,
-        User? currentUser = null)
+        User? currentUser = null,
+        IPasswordHasher? passwordHasher = null)
     {
         InitializeComponent();
         _contextFactory = contextFactory;
@@ -96,6 +99,7 @@ public partial class LoanDirectoryControl : UserControl
         _schemeService = schemeService;
         _interestCalculator = interestCalculator;
         _currentUser = currentUser;
+        _passwordHasher = passwordHasher ?? new BCryptPasswordHasher();
 
         Loaded += async (s, e) => await InitializeAsync();
     }
@@ -564,6 +568,92 @@ public partial class LoanDirectoryControl : UserControl
         if (sender is Button btn && btn.DataContext is LoanDirectoryItemViewModel item)
         {
             await OpenWordDocumentForLoanAsync(item.LoanId);
+        }
+    }
+
+    private LoanDirectoryItemViewModel? GetSelectedLoanItem()
+    {
+        if (GridLoans.SelectedItem is LoanDirectoryItemViewModel selected)
+            return selected;
+
+        if (GridLoans.SelectedCells.Count > 0 && GridLoans.SelectedCells[0].Item is LoanDirectoryItemViewModel cellItem)
+            return cellItem;
+
+        return null;
+    }
+
+    private async void OnDeleteSelectedLoanClick(object sender, RoutedEventArgs e)
+    {
+        var item = GetSelectedLoanItem();
+        if (item == null)
+        {
+            MessageBox.Show("Please select a loan from the table first.", "Select Loan", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        await DeleteLoanWithPasswordAsync(item);
+    }
+
+    private async void OnDeleteLoanRowClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is LoanDirectoryItemViewModel item)
+        {
+            await DeleteLoanWithPasswordAsync(item);
+        }
+    }
+
+    private async Task DeleteLoanWithPasswordAsync(LoanDirectoryItemViewModel item)
+    {
+        if (_currentUser == null || _currentUser.Role != UserRole.Owner)
+        {
+            MessageBox.Show(
+                "Only the Owner account can delete a loan.",
+                "Owner Permission Required",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        var dlg = new ConfirmLoanDeleteDialog(
+            item.LoanNumber,
+            item.CustomerDisplayName,
+            item.PledgeDate,
+            item.DisbursedAmount,
+            _currentUser,
+            _passwordHasher)
+        {
+            Owner = Window.GetWindow(this)
+        };
+
+        if (dlg.ShowDialog() != true) return;
+
+        try
+        {
+            var deleted = await _loanService.DeleteLoanAsync(new DeleteLoanDto(
+                item.LoanId,
+                dlg.DeletionReason,
+                _currentUser.Id,
+                _currentUser.Role,
+                _currentUser.Username));
+
+            if (deleted)
+            {
+                MessageBox.Show(
+                    $"Loan {item.LoanNumber} has been deleted and its accounting voucher was reversed.",
+                    "Loan Deleted",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                await LoadLoanDirectoryAsync();
+            }
+            else
+            {
+                MessageBox.Show("Loan record was not found or already deleted.", "Notice", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to delete loan {LoanNumber}.", item.LoanNumber);
+            MessageBox.Show($"Cannot delete loan: {ex.Message}", "Delete Blocked", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

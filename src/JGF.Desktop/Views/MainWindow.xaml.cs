@@ -473,7 +473,8 @@ public partial class MainWindow : Window
             _services.GetRequiredService<IReceiptService>(),
             _services.GetRequiredService<ISchemeService>(),
             _services.GetRequiredService<IInterestCalculator>(),
-            _currentUser);
+            _currentUser,
+            _services.GetRequiredService<IPasswordHasher>());
         MainContentArea.Content = view;
     });
 

@@ -20,6 +20,7 @@ public enum Permission
     EditLoan = 1 << 6,
     ApproveLoan = 1 << 7,
     CloseLoan = 1 << 8,
+    DeleteLoan = 1 << 29,
 
     // Receipt permissions
     ViewReceipt = 1 << 9,

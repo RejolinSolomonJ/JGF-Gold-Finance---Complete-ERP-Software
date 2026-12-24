@@ -48,6 +48,14 @@ public record RenewalDto(
     UserRole UserRole
 );
 
+public record DeleteLoanDto(
+    Guid LoanId,
+    string? Reason,
+    Guid UserId,
+    UserRole UserRole,
+    string? UserName = null
+);
+
 public interface ILoanService
 {
     Task<Loan?> GetLoanByIdAsync(Guid loanId, CancellationToken ct = default);
@@ -57,5 +65,6 @@ public interface ILoanService
     Task<Loan> TopUpLoanAsync(TopUpLoanDto dto, CancellationToken ct = default);
     Task<(Receipt ClosingReceipt, Loan NewLoan)> RenewLoanAsync(RenewalDto dto, CancellationToken ct = default);
     Task<List<LoanLedgerEntry>> GetLoanHistoryAsync(Guid loanId, CancellationToken ct = default);
+    Task<bool> DeleteLoanAsync(DeleteLoanDto dto, CancellationToken ct = default);
 }
 

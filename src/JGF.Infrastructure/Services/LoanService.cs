@@ -481,4 +481,122 @@ public class LoanService : DbServiceBase, ILoanService
             .OrderBy(e => e.EntryDate).ThenBy(e => e.CreatedAtUtc)
             .ToListAsync(ct);
     }
+
+    public async Task<bool> DeleteLoanAsync(DeleteLoanDto dto, CancellationToken ct = default)
+    {
+        _permissionService.EnsurePermission(dto.UserRole, Permission.DeleteLoan);
+
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var loan = await context.Loans
+            .Include(l => l.Items)
+            .Include(l => l.LedgerEntries)
+            .Include(l => l.Receipts)
+            .Include(l => l.Notices)
+            .FirstOrDefaultAsync(l => l.Id == dto.LoanId, ct);
+
+        if (loan == null) return false;
+
+        if (loan.Receipts.Any(r => !r.IsDeleted))
+        {
+            throw new InvalidOperationException(
+                $"Cannot delete loan '{loan.LoanNumber}' because receipts/payments have already been recorded against it. Close or reverse receipts first.");
+        }
+
+        if (await context.BankPledgeLoans.AnyAsync(b => b.LoanId == loan.Id && !b.IsDeleted, ct))
+        {
+            throw new InvalidOperationException(
+                $"Cannot delete loan '{loan.LoanNumber}' because it is linked to a Bank Re-Pledge.");
+        }
+
+        if (await context.Auctions.AnyAsync(a => a.LoanId == loan.Id && !a.IsDeleted, ct))
+        {
+            throw new InvalidOperationException(
+                $"Cannot delete loan '{loan.LoanNumber}' because it has auction records.");
+        }
+
+        if (loan.RenewalLoanId.HasValue || await context.Loans.AnyAsync(l => l.RenewalLoanId == loan.Id && !l.IsDeleted, ct))
+        {
+            throw new InvalidOperationException(
+                $"Cannot delete loan '{loan.LoanNumber}' because it is part of a loan renewal chain.");
+        }
+
+        if (await context.DayCloses.AnyAsync(d => d.CloseDate == loan.PledgeDate && d.Status == DayCloseStatus.Closed && !d.IsDeleted, ct))
+        {
+            throw new InvalidOperationException(
+                $"Cannot delete loan '{loan.LoanNumber}' because Day Book for {loan.PledgeDate:dd-MM-yyyy} is already closed. Reopen the day first or close the loan via Receipts.");
+        }
+
+        var reason = string.IsNullOrWhiteSpace(dto.Reason) ? "Entered by mistake" : dto.Reason.Trim();
+        var utcNow = DateTime.UtcNow;
+
+        var strategy = context.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            var isRelational = context.Database.IsRelational();
+            await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
+
+            // Cancel and soft-delete disbursement / top-up vouchers linked to this loan
+            var vouchers = await context.Vouchers
+                .Include(v => v.Lines)
+                .Where(v => (v.ReferenceType == "Loan" || v.ReferenceType == "LoanTopUp")
+                         && v.ReferenceId == loan.Id
+                         && !v.IsDeleted)
+                .ToListAsync(ct);
+
+            foreach (var voucher in vouchers)
+            {
+                if (await context.DayCloses.AnyAsync(d => d.CloseDate == voucher.VoucherDate && d.Status == DayCloseStatus.Closed && !d.IsDeleted, ct))
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot delete loan '{loan.LoanNumber}' because voucher {voucher.VoucherNumber} ({voucher.VoucherDate:dd-MM-yyyy}) falls in a closed Day Book.");
+                }
+
+                voucher.IsCancelled = true;
+                voucher.CancelledAtUtc = utcNow;
+                voucher.CancellationReason = $"Loan {loan.LoanNumber} deleted: {reason}";
+                voucher.IsPosted = false;
+
+                if (voucher.Lines.Count > 0)
+                {
+                    context.VoucherLines.RemoveRange(voucher.Lines);
+                }
+                context.Vouchers.Remove(voucher);
+            }
+
+            if (loan.Notices.Count > 0)
+            {
+                context.Notices.RemoveRange(loan.Notices);
+            }
+            if (loan.LedgerEntries.Count > 0)
+            {
+                context.LoanLedgerEntries.RemoveRange(loan.LedgerEntries);
+            }
+            if (loan.Items.Count > 0)
+            {
+                context.LoanItems.RemoveRange(loan.Items);
+            }
+
+            context.Loans.Remove(loan);
+
+            await context.AuditLogs.AddAsync(new AuditLog
+            {
+                TableName = "Loans",
+                RecordId = loan.Id,
+                Action = AuditAction.Delete,
+                Timestamp = utcNow,
+                UserId = dto.UserId,
+                UserName = string.IsNullOrWhiteSpace(dto.UserName) ? dto.UserId.ToString() : dto.UserName,
+                OldValues = $"LoanNumber={loan.LoanNumber}; Amount={loan.LoanAmount:F2}; CustomerId={loan.CustomerId}; PledgeDate={loan.PledgeDate:yyyy-MM-dd}; NetWeight={loan.NetWeight:F3}",
+                NewValues = $"IsDeleted=True; Reason={reason}",
+                AffectedColumns = "IsDeleted,DeletedAtUtc"
+            }, ct);
+
+            await context.SaveChangesAsync(ct);
+            if (tx != null) await tx.CommitAsync(ct);
+
+            return true;
+        });
+    }
 }
