@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using System.Windows.Media.Imaging;
 using JGF.Domain.Entities;
 using Microsoft.Win32;
 using Serilog;
@@ -325,6 +326,12 @@ public static class LoanWordDocumentHelper
                 // Populate Table 1 (Jewel items table in Office Copy) strictly within 1192 twips without JType
                 PopulateJewelItemsTable(xDoc, items, totalQty, totalGross, totalNet);
 
+                // Embed Jewel Scale Photo cleanly in top-right corner beside JEBA GOLD FINANCE (non-wrapping, 0 layout shift)
+                if (!string.IsNullOrWhiteSpace(loan.JewelPhotoPath) && File.Exists(loan.JewelPhotoPath))
+                {
+                    EmbedJewelScalePhotoTopRight(zip, xDoc, loan.JewelPhotoPath);
+                }
+
                 // Save modified XML back to docx zip entry
                 entry.Delete();
                 var newEntry = zip.CreateEntry("word/document.xml", CompressionLevel.Fastest);
@@ -348,6 +355,165 @@ public static class LoanWordDocumentHelper
         {
             tNodes[i].Value = string.Empty;
         }
+    }
+
+    private static void EmbedJewelScalePhotoTopRight(ZipArchive zip, XDocument xDoc, string photoPath)
+    {
+        try
+        {
+            var ext = Path.GetExtension(photoPath).ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(ext)) ext = ".jpg";
+            var extNoDot = ext.TrimStart('.');
+            var mime = extNoDot switch
+            {
+                "png" => "image/png",
+                "bmp" => "image/bmp",
+                "gif" => "image/gif",
+                _ => "image/jpeg"
+            };
+
+            var imgBytes = File.ReadAllBytes(photoPath);
+            long maxW = 822960; // 0.90 inch
+            long maxH = 601980; // 0.66 inch (matches left JGF logo height)
+            long cx = maxW;
+            long cy = maxH;
+            try
+            {
+                using var ms = new MemoryStream(imgBytes);
+                var decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                if (decoder.Frames.Count > 0)
+                {
+                    var f = decoder.Frames[0];
+                    if (f.PixelWidth > 0 && f.PixelHeight > 0)
+                    {
+                        var scale = Math.Min((double)maxW / f.PixelWidth, (double)maxH / f.PixelHeight);
+                        cx = Math.Max(182880, (long)Math.Round(f.PixelWidth * scale));
+                        cy = Math.Max(182880, (long)Math.Round(f.PixelHeight * scale));
+                    }
+                }
+            }
+            catch { }
+
+            var mediaRelative = $"media/jewel_scale_{Guid.NewGuid():N}{ext}";
+            var mediaEntry = zip.CreateEntry($"word/{mediaRelative}", CompressionLevel.Fastest);
+            using (var es = mediaEntry.Open())
+            {
+                es.Write(imgBytes, 0, imgBytes.Length);
+            }
+
+            // Ensure [Content_Types].xml registers this image extension
+            var ctEntry = zip.GetEntry("[Content_Types].xml");
+            if (ctEntry != null)
+            {
+                XDocument ctDoc;
+                using (var s = ctEntry.Open()) { ctDoc = XDocument.Load(s); }
+                XNamespace ctNs = "http://schemas.openxmlformats.org/package/2006/content-types";
+                var hasExt = ctDoc.Root?.Elements(ctNs + "Default")
+                    .Any(e => string.Equals((string?)e.Attribute("Extension"), extNoDot, StringComparison.OrdinalIgnoreCase)) == true;
+                if (!hasExt && ctDoc.Root != null)
+                {
+                    ctDoc.Root.AddFirst(new XElement(ctNs + "Default",
+                        new XAttribute("Extension", extNoDot),
+                        new XAttribute("ContentType", mime)));
+                    ctEntry.Delete();
+                    var newCt = zip.CreateEntry("[Content_Types].xml", CompressionLevel.Fastest);
+                    using var w = new StreamWriter(newCt.Open(), Encoding.UTF8);
+                    ctDoc.Save(w);
+                }
+            }
+
+            // Add relationship in word/_rels/document.xml.rels
+            const string relId = "rIdJewelScalePhoto";
+            var relsEntry = zip.GetEntry("word/_rels/document.xml.rels");
+            if (relsEntry != null)
+            {
+                XDocument relsDoc;
+                using (var s = relsEntry.Open()) { relsDoc = XDocument.Load(s); }
+                XNamespace relNs = "http://schemas.openxmlformats.org/package/2006/relationships";
+                relsDoc.Root?.Elements(relNs + "Relationship")
+                    .Where(e => (string?)e.Attribute("Id") == relId)
+                    .Remove();
+                relsDoc.Root?.Add(new XElement(relNs + "Relationship",
+                    new XAttribute("Id", relId),
+                    new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"),
+                    new XAttribute("Target", mediaRelative)));
+                relsEntry.Delete();
+                var newRels = zip.CreateEntry("word/_rels/document.xml.rels", CompressionLevel.Fastest);
+                using var w = new StreamWriter(newRels.Open(), Encoding.UTF8);
+                relsDoc.Save(w);
+            }
+
+            var body = xDoc.Root?.Element(W + "body");
+            if (body == null) return;
+
+            var topHeaderParagraphs = body.Elements(W + "p")
+                .Where(p => p.Descendants(W + "drawing").Any() &&
+                            string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Contains("JEBA GOLD FINANCE"))
+                .ToList();
+
+            int docPrId = 9001;
+            foreach (var hp in topHeaderParagraphs)
+            {
+                var drawingRun = CreateFloatingRightCornerImageRun(relId, docPrId++, cx, cy);
+                var pPr = hp.Element(W + "pPr");
+                if (pPr != null)
+                    pPr.AddAfterSelf(drawingRun);
+                else
+                    hp.AddFirst(drawingRun);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not embed jewel scale photo into Word document.");
+        }
+    }
+
+    private static XElement CreateFloatingRightCornerImageRun(string relId, int docPrId, long cx, long cy)
+    {
+        XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+        XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        XNamespace pic = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+        XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+        return new XElement(W + "r",
+            new XElement(W + "rPr", new XElement(W + "noProof")),
+            new XElement(W + "drawing",
+                new XElement(wp + "anchor",
+                    new XAttribute("distT", "0"),
+                    new XAttribute("distB", "0"),
+                    new XAttribute("distL", "0"),
+                    new XAttribute("distR", "0"),
+                    new XAttribute("simplePos", "0"),
+                    new XAttribute("relativeHeight", (251662336 + docPrId).ToString()),
+                    new XAttribute("behindDoc", "0"),
+                    new XAttribute("locked", "0"),
+                    new XAttribute("layoutInCell", "1"),
+                    new XAttribute("allowOverlap", "1"),
+                    new XElement(wp + "simplePos", new XAttribute("x", "0"), new XAttribute("y", "0")),
+                    new XElement(wp + "positionH", new XAttribute("relativeFrom", "margin"), new XElement(wp + "align", "right")),
+                    new XElement(wp + "positionV", new XAttribute("relativeFrom", "paragraph"), new XElement(wp + "posOffset", "18000")),
+                    new XElement(wp + "extent", new XAttribute("cx", cx.ToString()), new XAttribute("cy", cy.ToString())),
+                    new XElement(wp + "effectExtent", new XAttribute("l", "0"), new XAttribute("t", "0"), new XAttribute("r", "0"), new XAttribute("b", "0")),
+                    new XElement(wp + "wrapNone"),
+                    new XElement(wp + "docPr", new XAttribute("id", docPrId.ToString()), new XAttribute("name", $"JewelScalePhoto{docPrId}")),
+                    new XElement(wp + "cNvGraphicFramePr", new XElement(a + "graphicFrameLocks", new XAttribute("noChangeAspect", "1"))),
+                    new XElement(a + "graphic",
+                        new XElement(a + "graphicData",
+                            new XAttribute("uri", "http://schemas.openxmlformats.org/drawingml/2006/picture"),
+                            new XElement(pic + "pic",
+                                new XElement(pic + "nvPicPr",
+                                    new XElement(pic + "cNvPr", new XAttribute("id", "0"), new XAttribute("name", $"JewelPhoto{docPrId}")),
+                                    new XElement(pic + "cNvPicPr", new XElement(a + "picLocks", new XAttribute("noChangeAspect", "1"), new XAttribute("noChangeArrowheads", "1")))),
+                                new XElement(pic + "blipFill",
+                                    new XElement(a + "blip", new XAttribute(r + "embed", relId), new XAttribute("cstate", "print")),
+                                    new XElement(a + "stretch", new XElement(a + "fillRect"))),
+                                new XElement(pic + "spPr",
+                                    new XAttribute("bwMode", "auto"),
+                                    new XElement(a + "xfrm",
+                                        new XElement(a + "off", new XAttribute("x", "0"), new XAttribute("y", "0")),
+                                        new XElement(a + "ext", new XAttribute("cx", cx.ToString()), new XAttribute("cy", cy.ToString()))),
+                                    new XElement(a + "prstGeom", new XAttribute("prst", "rect"), new XElement(a + "avLst")),
+                                    new XElement(a + "ln", new XAttribute("w", "9525"), new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "94A3B8")))))))))));
     }
 
     private static string GetShortJewelName(LoanItem item)
@@ -471,13 +637,17 @@ public static class LoanWordDocumentHelper
     {
         try
         {
-            // Keep Page 2 JEBA GOLD FINANCE heading cleanly anchored at top of Page 2
+            // Keep Page 2 JEBA GOLD FINANCE heading cleanly anchored at top of Page 2 (never Page 1 heading!)
             var body = xDoc.Root?.Element(W + "body");
             if (body == null) return;
 
-            var page2Heading = body.Elements(W + "p").FirstOrDefault(p =>
-                p.Descendants(W + "lastRenderedPageBreak").Any() ||
-                (p.Descendants(W + "drawing").Any() && string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Contains("JEBA GOLD FINANCE")));
+            var page2Heading = body.Elements(W + "p")
+                .FirstOrDefault(p => p.Descendants(W + "lastRenderedPageBreak").Any())
+                ?? body.Elements(W + "p")
+                    .Where(p => p.Descendants(W + "drawing").Any() &&
+                                string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Contains("JEBA GOLD FINANCE"))
+                    .Skip(1)
+                    .FirstOrDefault();
 
             if (page2Heading != null)
             {

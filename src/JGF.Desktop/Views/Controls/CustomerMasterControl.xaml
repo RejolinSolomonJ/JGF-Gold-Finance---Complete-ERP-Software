@@ -134,11 +134,11 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,8,0">
                             <TextBlock Text="City / Town:" Style="{StaticResource FieldLabelStyle}"/>
-                            <TextBox x:Name="TxtCity" Text="Chennai" TabIndex="14"/>
+                            <TextBox x:Name="TxtCity" Text="Nagercoil" TabIndex="14"/>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Margin="4,0,8,0">
                             <TextBlock Text="District:" Style="{StaticResource FieldLabelStyle}"/>
-                            <TextBox x:Name="TxtDistrict" Text="Chennai" TabIndex="15"/>
+                            <TextBox x:Name="TxtDistrict" Text="Kanyakumari" TabIndex="15"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2" Margin="4,0,0,0">
                             <TextBlock Text="Pincode (6 Digits):" Style="{StaticResource FieldLabelStyle}"/>

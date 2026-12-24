@@ -222,21 +222,6 @@ public partial class NewLoanEntryControl : UserControl
             CmbOrnamentType.ItemsSource = standardOrnaments;
             CmbOrnamentType.SelectedIndex = 0;
 
-            // Default item line if empty
-            if (Items.Count == 0)
-            {
-                Items.Add(new LoanItemRowViewModel
-                {
-                    JewelTypeId = _defaultJewelTypeId,
-                    Description = "22K Gold Chain",
-                    Quantity = 1,
-                    GrossWeight = 20.000m,
-                    DeductionWeight = 1.500m,
-                    PurityPercent = 91.60m,
-                    RatePerGram = _today22KRate
-                });
-            }
-
             RecalculateTotals();
         }
         catch (Exception ex)
@@ -458,11 +443,13 @@ public partial class NewLoanEntryControl : UserControl
                 var dest = Path.Combine(photosDir, $"JEWEL_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}{Path.GetExtension(ofd.FileName)}");
                 File.Copy(ofd.FileName, dest, overwrite: true);
                 TxtPhotoPath.Text = dest;
+                TxtPhotoError.Visibility = Visibility.Collapsed;
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "Failed to copy jewel photo.");
                 TxtPhotoPath.Text = ofd.FileName;
+                TxtPhotoError.Visibility = Visibility.Collapsed;
             }
         }
     }
@@ -483,6 +470,7 @@ public partial class NewLoanEntryControl : UserControl
             if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.CapturedFilePath))
             {
                 TxtPhotoPath.Text = dialog.CapturedFilePath;
+                TxtPhotoError.Visibility = Visibility.Collapsed;
             }
         }
         catch (Exception ex)
@@ -554,6 +542,15 @@ public partial class NewLoanEntryControl : UserControl
             return;
         }
 
+        var photoPath = TxtPhotoPath.Text.Trim();
+        if (string.IsNullOrWhiteSpace(photoPath) || !File.Exists(photoPath))
+        {
+            TxtPhotoError.Visibility = Visibility.Visible;
+            MessageBox.Show("Jewel Scale Photo is mandatory.\nPlease attach a photo file or capture one via Webcam before disbursing.", "Jewel Scale Photo Required", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        TxtPhotoError.Visibility = Visibility.Collapsed;
+
         var itemDtos = Items.Select(i => new CreateLoanItemDto(
             i.JewelTypeId != Guid.Empty ? i.JewelTypeId : _defaultJewelTypeId,
             i.Description,
@@ -569,7 +566,6 @@ public partial class NewLoanEntryControl : UserControl
         var userId = _currentUser?.Id ?? Guid.Empty;
         var userRole = _currentUser?.Role ?? UserRole.Owner;
 
-        var photoPath = string.IsNullOrWhiteSpace(TxtPhotoPath.Text) ? null : TxtPhotoPath.Text.Trim();
         var dto = new CreateLoanDto(
             _selectedCustomer.Id,
             _selectedScheme.Id,
@@ -638,6 +634,7 @@ public partial class NewLoanEntryControl : UserControl
         TxtNominee.Text = "";
         TxtNomineeRel.Text = "Spouse";
         TxtPhotoPath.Text = "";
+        TxtPhotoError.Visibility = Visibility.Collapsed;
         TxtOverrideReason.Text = "";
         TxtOverrideNotice.Visibility = Visibility.Collapsed;
         TxtCustomerError.Visibility = Visibility.Collapsed;
@@ -645,15 +642,6 @@ public partial class NewLoanEntryControl : UserControl
         TxtOverrideError.Visibility = Visibility.Collapsed;
 
         Items.Clear();
-        Items.Add(new LoanItemRowViewModel
-        {
-            Description = "22K Gold Chain",
-            Quantity = 1,
-            GrossWeight = 20.000m,
-            DeductionWeight = 1.500m,
-            PurityPercent = 91.60m,
-            RatePerGram = _today22KRate
-        });
 
         _isProgrammaticAmountChange = true;
         TxtLoanAmount.Text = "0.00";

@@ -34,6 +34,41 @@ public static class LoanPawnTicketPrintHelper
     public const string FirmLicense = "Licence No - TN–2020261208108";
     public const string FirmPhone = "Cell: 8220557680";
 
+    private static Border? CreateJewelPhotoBadge(string? photoPath, double width, double height)
+    {
+        if (string.IsNullOrWhiteSpace(photoPath) || !File.Exists(photoPath)) return null;
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 240;
+            bmp.UriSource = new Uri(photoPath, UriKind.Absolute);
+            bmp.EndInit();
+            bmp.Freeze();
+
+            return new Border
+            {
+                Width = width,
+                Height = height,
+                BorderBrush = BorderPenBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(2),
+                Padding = new Thickness(1),
+                Background = System.Windows.Media.Brushes.White,
+                Child = new System.Windows.Controls.Image
+                {
+                    Source = bmp,
+                    Stretch = Stretch.UniformToFill
+                }
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Sheet 1: Jewel Inventory Record & Declaration (Left) + Customer Counterfoil Slip (Right)
     /// </summary>
@@ -70,38 +105,47 @@ public static class LoanPawnTicketPrintHelper
         rootGrid.Children.Add(leftDock);
 
         // Header
-        var leftHeader = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var leftHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
         DockPanel.SetDock(leftHeader, Dock.Top);
         leftDock.Children.Add(leftHeader);
 
-        leftHeader.Children.Add(new TextBlock
+        var photoBox = CreateJewelPhotoBadge(loan.JewelPhotoPath, 76, 54);
+        if (photoBox != null)
+        {
+            DockPanel.SetDock(photoBox, Dock.Right);
+            leftHeader.Children.Add(photoBox);
+        }
+
+        var leftHeaderText = new StackPanel();
+        leftHeaderText.Children.Add(new TextBlock
         {
             Text = FirmName,
             FontWeight = FontWeights.Bold,
             FontSize = 18,
             Foreground = InkBlack
         });
-        leftHeader.Children.Add(new TextBlock
+        leftHeaderText.Children.Add(new TextBlock
         {
             Text = FirmType,
             FontWeight = FontWeights.SemiBold,
             FontSize = 11,
             Foreground = InkBlack
         });
-        leftHeader.Children.Add(new TextBlock
+        leftHeaderText.Children.Add(new TextBlock
         {
             Text = FirmLicense,
             FontWeight = FontWeights.SemiBold,
             FontSize = 10,
             Foreground = InkBlack
         });
-        leftHeader.Children.Add(new TextBlock
+        leftHeaderText.Children.Add(new TextBlock
         {
             Text = FirmAddress,
             FontSize = 10,
             Foreground = InkBlack,
             Margin = new Thickness(0, 1, 0, 4)
         });
+        leftHeader.Children.Add(leftHeaderText);
 
         // Top Metadata Grid
         var metaBorder = new Border
@@ -305,15 +349,17 @@ public static class LoanPawnTicketPrintHelper
         DockPanel.SetDock(rightHeader, Dock.Top);
         rightDock.Children.Add(rightHeader);
 
-        rightHeader.Children.Add(new TextBlock
+        var rightBrandGrid = new Grid();
+        var rightBrandStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        rightBrandStack.Children.Add(new TextBlock
         {
             Text = FirmName,
             FontWeight = FontWeights.Bold,
-            FontSize = 16,
+            FontSize = 15,
             Foreground = InkBlack,
             HorizontalAlignment = HorizontalAlignment.Center
         });
-        rightHeader.Children.Add(new TextBlock
+        rightBrandStack.Children.Add(new TextBlock
         {
             Text = "(அரசு அங்கீகாரம் பெற்றது)",
             FontSize = 10,
@@ -321,13 +367,22 @@ public static class LoanPawnTicketPrintHelper
             Foreground = InkBlack,
             HorizontalAlignment = HorizontalAlignment.Center
         });
-        rightHeader.Children.Add(new TextBlock
+        rightBrandStack.Children.Add(new TextBlock
         {
             Text = FirmAddress,
             FontSize = 9.5,
             Foreground = InkBlack,
             HorizontalAlignment = HorizontalAlignment.Center
         });
+        rightBrandGrid.Children.Add(rightBrandStack);
+        var slipPhotoBadge = CreateJewelPhotoBadge(loan.JewelPhotoPath, 54, 40);
+        if (slipPhotoBadge != null)
+        {
+            slipPhotoBadge.HorizontalAlignment = HorizontalAlignment.Right;
+            slipPhotoBadge.VerticalAlignment = VerticalAlignment.Top;
+            rightBrandGrid.Children.Add(slipPhotoBadge);
+        }
+        rightHeader.Children.Add(rightBrandGrid);
 
         // Title Box: ஈடு வைத்த நகைக்கு ரசீது
         var rTitleBorder = new Border
@@ -467,7 +522,14 @@ public static class LoanPawnTicketPrintHelper
         leftDock.Children.Add(leftHeader);
 
         var topTitleDock = new DockPanel();
-        var topAmt = new TextBlock { Text = $"கடன் தொகை ரூபாய்  ₹ {loan.LoanAmount:N2} /-", FontWeight = FontWeights.Bold, FontSize = 12, Foreground = InkBlack };
+        var deedPhotoBox = CreateJewelPhotoBadge(loan.JewelPhotoPath, 68, 48);
+        if (deedPhotoBox != null)
+        {
+            deedPhotoBox.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(deedPhotoBox, Dock.Right);
+            topTitleDock.Children.Add(deedPhotoBox);
+        }
+        var topAmt = new TextBlock { Text = $"கடன் தொகை ரூபாய்  ₹ {loan.LoanAmount:N2} /-", FontWeight = FontWeights.Bold, FontSize = 12, Foreground = InkBlack, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(topAmt, Dock.Right);
         topTitleDock.Children.Add(topAmt);
 

@@ -129,6 +129,8 @@ public partial class CustomerMasterControl : UserControl
         TxtAadhaar.Text = "";
         TxtPan.Text = "";
         TxtAddress.Text = "";
+        TxtCity.Text = "Nagercoil";
+        TxtDistrict.Text = "Kanyakumari";
         TxtPincode.Text = "";
         _currentPhotoPath = null;
         ImgCustomerPhoto.Source = null;
@@ -252,10 +254,10 @@ public partial class CustomerMasterControl : UserControl
             SetLoading(true);
             if (_selectedCustomer == null)
             {
-                // Create
+                // Create with sequential Customer Code starting from C0001
                 var newCustomer = new Customer
                 {
-                    Code = "C" + DateTime.Now.ToString("yyMMddHHmmss"),
+                    Code = string.Empty,
                     FullName = TxtFullName.Text.Trim(),
                     NameTamil = TxtNameTamil.Text.Trim(),
                     GuardianName = TxtGuardian.Text.Trim(),

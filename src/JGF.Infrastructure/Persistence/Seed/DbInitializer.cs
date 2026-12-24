@@ -172,7 +172,7 @@ public static class DbInitializer
                 Rate22K = 6850.00m,
                 Rate24K = 7450.00m,
                 Rate18K = 5600.00m,
-                Source = "Madurai Bullion Association",
+                Source = "Nagercoil / Kanyakumari Bullion Rate",
                 Remarks = "Standard Lending Rate 22K 916"
             };
             await context.GoldRates.AddAsync(goldRate);
@@ -186,11 +186,11 @@ public static class DbInitializer
                 {
                     Code = "SBI",
                     Name = "State Bank of India",
-                    Branch = "Main Branch, Madurai",
-                    AccountNumber = "10293847561",
-                    IfscCode = "SBIN0000800",
-                    ContactPerson = "R. Sundar (Chief Manager)",
-                    ContactPhone = "0452-2531000",
+                    Branch = "Main Branch, Nagercoil",
+                    AccountNumber = "",
+                    IfscCode = "",
+                    ContactPerson = "",
+                    ContactPhone = "",
                     InterestRate = 8.5m,
                     SanctionedLimit = 5000000m,
                     IsActive = true
@@ -199,47 +199,17 @@ public static class DbInitializer
                 {
                     Code = "CNB",
                     Name = "Canara Bank",
-                    Branch = "Town Hall Road, Madurai",
-                    AccountNumber = "98765432101",
-                    IfscCode = "CNRB0001234",
-                    ContactPerson = "K. Meenakshi",
-                    ContactPhone = "0452-2348000",
+                    Branch = "Nagercoil, Kanyakumari",
+                    AccountNumber = "",
+                    IfscCode = "",
+                    ContactPerson = "",
+                    ContactPhone = "",
                     InterestRate = 9.0m,
                     SanctionedLimit = 3000000m,
-                    IsActive = true
-                },
-                new()
-                {
-                    Code = "MTH",
-                    Name = "Muthoot Finance Ltd",
-                    Branch = "Bazaar Branch, Madurai",
-                    AccountNumber = "55443322110",
-                    IfscCode = "MUTH0000101",
-                    ContactPerson = "M. Suresh",
-                    ContactPhone = "9840011223",
-                    InterestRate = 10.5m,
-                    SanctionedLimit = 10000000m,
                     IsActive = true
                 }
             };
             await context.Banks.AddRangeAsync(banks);
-        }
-
-        if (!await context.Customers.AnyAsync())
-        {
-            var sampleCustomer = new Customer
-            {
-                Code = "C0001",
-                Name = "Ramasamy M",
-                FatherOrHusbandName = "Muthiah P",
-                Phone = "9876543210",
-                Gender = Gender.Male,
-                Address = "45, North Veli Street, Madurai - 625001",
-                City = "Madurai",
-                Pincode = "625001",
-                AadhaarNumber = "XXXXXXXX1234"
-            };
-            await context.Customers.AddAsync(sampleCustomer);
         }
 
         await context.SaveChangesAsync();

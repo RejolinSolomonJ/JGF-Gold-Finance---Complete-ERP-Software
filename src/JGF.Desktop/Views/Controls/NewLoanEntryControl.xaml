@@ -70,12 +70,13 @@
                 </StackPanel>
                 
                 <StackPanel Grid.Row="1" Grid.Column="2" Margin="4,6,0,0" Grid.ColumnSpan="2">
-                    <TextBlock Text="Jewel Scale Photo:" Style="{StaticResource FieldLabelStyle}"/>
+                    <TextBlock Text="Jewel Scale Photo (* Required):" Style="{StaticResource FieldLabelStyle}"/>
                     <DockPanel>
                         <Button Content="📷 Webcam" DockPanel.Dock="Right" Width="95" Height="36" Style="{StaticResource PrimaryButtonStyle}" Click="OnCaptureJewelWebcamClick" TabIndex="8" Margin="4,0,0,0" ToolTip="Take jewel scale photo using webcam directly"/>
                         <Button Content="📁 Browse" DockPanel.Dock="Right" Width="85" Height="36" Style="{StaticResource SecondaryButtonStyle}" Click="OnAttachJewelPhotoClick" TabIndex="8"/>
                         <TextBox x:Name="TxtPhotoPath" IsReadOnly="True" Background="{StaticResource SurfaceAltBrush}" TabIndex="7"/>
                     </DockPanel>
+                    <TextBlock x:Name="TxtPhotoError" Text="Jewel scale photo is required before disbursal." Style="{StaticResource InlineErrorTextStyle}" Visibility="Collapsed"/>
                 </StackPanel>
             </Grid>
         </Border>

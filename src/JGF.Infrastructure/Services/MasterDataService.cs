@@ -60,6 +60,11 @@ public class MasterDataService :
 
     public async Task<Customer> CreateCustomerAsync(Customer customer, List<CustomerDocument>? documents = null, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(customer.Code))
+        {
+            customer.Code = await GetNextNumberAsync(NumberSeriesType.CustomerCode, "2024-25", null, ct);
+        }
+
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
