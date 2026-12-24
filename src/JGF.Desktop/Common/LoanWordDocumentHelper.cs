@@ -266,7 +266,12 @@ public static class LoanWordDocumentHelper
                     {
                         var lineText = $"Jewel Details : {conciseJewelDetails}";
                         ReplaceRunText(tNodes, pText, lineText);
-                        ApplyCompactParagraphFit(p, tNodes, lineText.Length > 85 ? "12" : (lineText.Length > 58 ? "14" : (lineText.Length > 40 ? "16" : "17")), before: "0", after: "0", line: "200");
+                        var jSize = lineText.Length > 105 ? "11"
+                                  : lineText.Length > 85 ? "12"
+                                  : lineText.Length > 58 ? "14"
+                                  : lineText.Length > 40 ? "16"
+                                  : "17";
+                        ApplyCompactParagraphFit(p, tNodes, jSize, before: "0", after: "0", line: "180");
                         continue;
                     }
 
@@ -315,18 +320,23 @@ public static class LoanWordDocumentHelper
                     {
                         var newText = pText.Replace("திரு/திருமதி …………………", $"திரு/திருமதி {nominee}");
                         ReplaceRunText(tNodes, pText, newText);
+                        ApplyCompactParagraphFit(p, tNodes, nominee.Length > 24 ? "17" : null, before: "60", after: "40", line: "250");
                         continue;
                     }
                 }
 
-                // Lock Page 1 fixed boxes & explicitly start Page 2 cleanly on JEBA GOLD FINANCE heading
+                // Lock Page 1 fixed boxes, add missing bottom logo + "(Customer's Copy)" label,
+                // keep Customer's Copy anchored near bottom of Page 1, and enforce clean 2-page boundary
                 LockPageOneFixedTables(xDoc);
+                AddBottomCopyLogoAndLabel(xDoc);
+                TightenPageOneSpacerAboveSignatures(xDoc);
                 EnsureCleanTwoPageBoundary(xDoc);
 
-                // Populate Table 1 (Jewel items table in Office Copy) strictly within 1192 twips without JType
+                // Populate Table 1 (Jewel items table in Office Copy) strictly within expanded fixed box height
+                // so Page 1 bottom never shifts when items increase
                 PopulateJewelItemsTable(xDoc, items, totalQty, totalGross, totalNet);
 
-                // Embed Jewel Scale Photo cleanly in top-right corner beside JEBA GOLD FINANCE (non-wrapping, 0 layout shift)
+                // Embed Jewel Scale Photo cleanly in top-right corner beside Page 1 & Page 2 JEBA GOLD FINANCE headings
                 if (!string.IsNullOrWhiteSpace(loan.JewelPhotoPath) && File.Exists(loan.JewelPhotoPath))
                 {
                     EmbedJewelScalePhotoTopRight(zip, xDoc, loan.JewelPhotoPath);
@@ -373,8 +383,8 @@ public static class LoanWordDocumentHelper
             };
 
             var imgBytes = File.ReadAllBytes(photoPath);
-            long maxW = 822960; // 0.90 inch
-            long maxH = 601980; // 0.66 inch (matches left JGF logo height)
+            long maxW = 1480000; // ~1.62 inch (matches user's enlarged top-right box)
+            long maxH = 800000;  // ~0.875 inch (fits cleanly above top table border without touching)
             long cx = maxW;
             long cy = maxH;
             try
@@ -446,13 +456,16 @@ public static class LoanWordDocumentHelper
             var body = xDoc.Root?.Element(W + "body");
             if (body == null) return;
 
-            var topHeaderParagraphs = body.Elements(W + "p")
-                .Where(p => p.Descendants(W + "drawing").Any() &&
-                            string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Contains("JEBA GOLD FINANCE"))
+            var pageTopHeaderParagraphs = body.Elements(W + "p")
+                .Where(p => string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Contains("JEBA GOLD FINANCE") &&
+                            (p == body.Elements(W + "p").FirstOrDefault() ||
+                             p.Descendants(W + "pageBreakBefore").Any() ||
+                             p.Descendants(W + "lastRenderedPageBreak").Any()))
+                .Distinct()
                 .ToList();
 
             int docPrId = 9001;
-            foreach (var hp in topHeaderParagraphs)
+            foreach (var hp in pageTopHeaderParagraphs)
             {
                 var drawingRun = CreateFloatingRightCornerImageRun(relId, docPrId++, cx, cy);
                 var pPr = hp.Element(W + "pPr");
@@ -491,7 +504,7 @@ public static class LoanWordDocumentHelper
                     new XAttribute("allowOverlap", "1"),
                     new XElement(wp + "simplePos", new XAttribute("x", "0"), new XAttribute("y", "0")),
                     new XElement(wp + "positionH", new XAttribute("relativeFrom", "margin"), new XElement(wp + "align", "right")),
-                    new XElement(wp + "positionV", new XAttribute("relativeFrom", "paragraph"), new XElement(wp + "posOffset", "18000")),
+                    new XElement(wp + "positionV", new XAttribute("relativeFrom", "paragraph"), new XElement(wp + "posOffset", "-20000")),
                     new XElement(wp + "extent", new XAttribute("cx", cx.ToString()), new XAttribute("cy", cy.ToString())),
                     new XElement(wp + "effectExtent", new XAttribute("l", "0"), new XAttribute("t", "0"), new XAttribute("r", "0"), new XAttribute("b", "0")),
                     new XElement(wp + "wrapNone"),
@@ -633,6 +646,137 @@ public static class LoanWordDocumentHelper
         }
     }
 
+    private static void TightenPageOneSpacerAboveSignatures(XDocument xDoc)
+    {
+        try
+        {
+            var body = xDoc.Root?.Element(W + "body");
+            if (body == null) return;
+
+            var elements = body.Elements().ToList();
+            for (int i = 1; i < elements.Count - 1; i++)
+            {
+                if (elements[i].Name == W + "p" &&
+                    elements[i + 1].Name == W + "tbl" &&
+                    elements[i - 1].Name == W + "p" &&
+                    string.IsNullOrWhiteSpace(string.Concat(elements[i].Descendants(W + "t").Select(t => t.Value))) &&
+                    string.Concat(elements[i - 1].Descendants(W + "t").Select(t => t.Value)).Contains("மேலே விவரிக்கும்"))
+                {
+                    ApplyCompactParagraphFit(elements[i], new List<XElement>(), "8", before: "0", after: "0", line: "120");
+                    break;
+                }
+            }
+        }
+        catch { }
+    }
+
+    private static void AddBottomCopyLogoAndLabel(XDocument xDoc)
+    {
+        try
+        {
+            var body = xDoc.Root?.Element(W + "body");
+            if (body == null) return;
+
+            XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+            XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+            // 1. Copy the existing JGF logo rId onto the bottom Customer's Copy header paragraph
+            var topLogoParagraph = body.Elements(W + "p")
+                .FirstOrDefault(p => p.Descendants(W + "drawing").Any() &&
+                                     string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Contains("JEBA GOLD FINANCE"));
+
+            var logoRelId = topLogoParagraph?
+                .Descendants(a + "blip")
+                .Select(b => (string?)b.Attribute(r + "embed"))
+                .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id));
+
+            var bottomHeader = body.Elements(W + "p")
+                .FirstOrDefault(p => !p.Descendants(W + "drawing").Any() &&
+                                     string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Trim() == "JEBA GOLD FINANCE");
+
+            if (!string.IsNullOrWhiteSpace(logoRelId) && bottomHeader != null)
+            {
+                const long logoSize = 579120; // Matches Page 2 JGF logo size cleanly
+                var picNs = XNamespace.Get("http://schemas.openxmlformats.org/drawingml/2006/picture");
+                var logoRun = new XElement(W + "r",
+                    new XElement(W + "rPr", new XElement(W + "noProof")),
+                    new XElement(W + "drawing",
+                        new XElement(wp + "anchor",
+                            new XAttribute("distT", "0"),
+                            new XAttribute("distB", "0"),
+                            new XAttribute("distL", "0"),
+                            new XAttribute("distR", "0"),
+                            new XAttribute("simplePos", "0"),
+                            new XAttribute("relativeHeight", "251660000"),
+                            new XAttribute("behindDoc", "0"),
+                            new XAttribute("locked", "0"),
+                            new XAttribute("layoutInCell", "1"),
+                            new XAttribute("allowOverlap", "1"),
+                            new XElement(wp + "simplePos", new XAttribute("x", "0"), new XAttribute("y", "0")),
+                            new XElement(wp + "positionH", new XAttribute("relativeFrom", "margin"), new XElement(wp + "posOffset", "0")),
+                            new XElement(wp + "positionV", new XAttribute("relativeFrom", "paragraph"), new XElement(wp + "posOffset", "0")),
+                            new XElement(wp + "extent", new XAttribute("cx", logoSize.ToString()), new XAttribute("cy", logoSize.ToString())),
+                            new XElement(wp + "effectExtent", new XAttribute("l", "0"), new XAttribute("t", "0"), new XAttribute("r", "0"), new XAttribute("b", "0")),
+                            new XElement(wp + "wrapNone"),
+                            new XElement(wp + "docPr", new XAttribute("id", "9010"), new XAttribute("name", "CustomerCopyLogo")),
+                            new XElement(wp + "cNvGraphicFramePr", new XElement(a + "graphicFrameLocks", new XAttribute("noChangeAspect", "1"))),
+                            new XElement(a + "graphic",
+                                new XElement(a + "graphicData",
+                                    new XAttribute("uri", "http://schemas.openxmlformats.org/drawingml/2006/picture"),
+                                    new XElement(picNs + "pic",
+                                        new XElement(picNs + "nvPicPr",
+                                            new XElement(picNs + "cNvPr", new XAttribute("id", "0"), new XAttribute("name", "CustomerCopyLogo")),
+                                            new XElement(picNs + "cNvPicPr", new XElement(a + "picLocks", new XAttribute("noChangeAspect", "1"), new XAttribute("noChangeArrowheads", "1")))),
+                                        new XElement(picNs + "blipFill",
+                                            new XElement(a + "blip", new XAttribute(r + "embed", logoRelId), new XAttribute("cstate", "print")),
+                                            new XElement(a + "stretch", new XElement(a + "fillRect"))),
+                                        new XElement(picNs + "spPr",
+                                            new XAttribute("bwMode", "auto"),
+                                            new XElement(a + "xfrm",
+                                                new XElement(a + "off", new XAttribute("x", "0"), new XAttribute("y", "0")),
+                                                new XElement(a + "ext", new XAttribute("cx", logoSize.ToString()), new XAttribute("cy", logoSize.ToString()))),
+                                            new XElement(a + "prstGeom", new XAttribute("prst", "rect"), new XElement(a + "avLst")),
+                                            new XElement(a + "noFill"),
+                                            new XElement(a + "ln", new XElement(a + "noFill")))))))));
+
+                var pPr = bottomHeader.Element(W + "pPr");
+                if (pPr != null) pPr.AddAfterSelf(logoRun);
+                else bottomHeader.AddFirst(logoRun);
+            }
+
+            // 2. Add small "(Customer's Copy)" label directly under "ஈடு வைத்த நகைக்கு ரசீது"
+            var bottomTitle = body.Elements(W + "p")
+                .FirstOrDefault(p => string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Trim() == "ஈடு வைத்த நகைக்கு ரசீது");
+
+            if (bottomTitle != null && !string.Concat(bottomTitle.Descendants(W + "t").Select(t => t.Value)).Contains("Customer"))
+            {
+                var pPr = bottomTitle.Element(W + "pPr");
+                if (pPr == null) { pPr = new XElement(W + "pPr"); bottomTitle.AddFirst(pPr); }
+                var spacing = pPr.Element(W + "spacing");
+                if (spacing == null) { spacing = new XElement(W + "spacing"); pPr.Add(spacing); }
+                spacing.SetAttributeValue(W + "before", "20");
+                spacing.SetAttributeValue(W + "after", "0");
+                spacing.SetAttributeValue(W + "line", "215");
+                spacing.SetAttributeValue(W + "lineRule", "auto");
+
+                bottomTitle.Add(
+                    new XElement(W + "r", new XElement(W + "br")),
+                    new XElement(W + "r",
+                        new XElement(W + "rPr",
+                            new XElement(W + "i"),
+                            new XElement(W + "color", new XAttribute(W + "val", "475569")),
+                            new XElement(W + "sz", new XAttribute(W + "val", "16")),
+                            new XElement(W + "szCs", new XAttribute(W + "val", "16"))),
+                        new XElement(W + "t", "(Customer's Copy)")));
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Non-fatal warning adding bottom copy logo/label to Word document.");
+        }
+    }
+
     private static void EnsureCleanTwoPageBoundary(XDocument xDoc)
     {
         try
@@ -712,10 +856,11 @@ public static class LoanWordDocumentHelper
                 rows[i].Remove();
             }
 
-            // Strictly reserve exact box height = 1192 twips so Page 1 NEVER expands
-            const int BoxHeightTwips = 1192;
+            // Strictly reserve exact box height = 3050 twips so Page 1 bottom stays anchored near max bottom
+            // and never shifts or misaligns when items increase
+            const int BoxHeightTwips = 3050;
 
-            // Build display entries; if > 8 items, pair excess entries so every item fits cleanly inside 1192 twips
+            // Build display entries; if > 8 items, pair excess entries so every item fits cleanly inside 2600 twips
             var displayRows = new List<(string Name, string Qty, string GWt, string NWt)>();
             if (items.Count == 0)
             {
@@ -750,9 +895,9 @@ public static class LoanWordDocumentHelper
             }
 
             int count = displayRows.Count;
-            int rowHeight = count <= 4 ? 280 : (BoxHeightTwips / count);
-            string fontSize = count <= 2 ? "18" : (count == 3 ? "17" : (count <= 5 ? "15" : (count <= 6 ? "13" : "11")));
-            int padTopBot = count <= 4 ? 15 : 0;
+            int rowHeight = count <= 4 ? 280 : Math.Min(300, BoxHeightTwips / count);
+            string fontSize = count <= 4 ? "18" : (count <= 6 ? "16" : (count <= 7 ? "14" : "13"));
+            int padTopBot = count <= 6 ? 12 : 4;
             int usedHeight = 0;
 
             for (int i = 0; i < count; i++)
