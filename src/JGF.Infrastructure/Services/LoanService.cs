@@ -498,16 +498,10 @@ public class LoanService : DbServiceBase, ILoanService
 
         if (loan == null) return false;
 
-        if (loan.Receipts.Any(r => !r.IsDeleted))
+        if (await context.BankPledgeLoans.AnyAsync(b => b.LoanId == loan.Id && !b.IsReleased && !b.IsDeleted, ct))
         {
             throw new InvalidOperationException(
-                $"Cannot delete loan '{loan.LoanNumber}' because receipts/payments have already been recorded against it. Close or reverse receipts first.");
-        }
-
-        if (await context.BankPledgeLoans.AnyAsync(b => b.LoanId == loan.Id && !b.IsDeleted, ct))
-        {
-            throw new InvalidOperationException(
-                $"Cannot delete loan '{loan.LoanNumber}' because it is linked to a Bank Re-Pledge.");
+                $"Cannot delete loan '{loan.LoanNumber}' because its jewels are currently pledged to a Bank/NBFC. Release it from Bank Re-Pledge first.");
         }
 
         if (await context.Auctions.AnyAsync(a => a.LoanId == loan.Id && !a.IsDeleted, ct))
@@ -528,6 +522,10 @@ public class LoanService : DbServiceBase, ILoanService
                 $"Cannot delete loan '{loan.LoanNumber}' because Day Book for {loan.PledgeDate:dd-MM-yyyy} is already closed. Reopen the day first or close the loan via Receipts.");
         }
 
+        var activeReceipts = loan.Receipts.Where(r => !r.IsDeleted).ToList();
+        var activeReceiptIds = activeReceipts.Select(r => (Guid?)r.Id).ToList();
+        var activeReceiptVoucherIds = activeReceipts.Where(r => r.VoucherId != Guid.Empty).Select(r => r.VoucherId).ToList();
+
         var reason = string.IsNullOrWhiteSpace(dto.Reason) ? "Entered by mistake" : dto.Reason.Trim();
         var utcNow = DateTime.UtcNow;
 
@@ -537,12 +535,13 @@ public class LoanService : DbServiceBase, ILoanService
             var isRelational = context.Database.IsRelational();
             await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
 
-            // Cancel and soft-delete disbursement / top-up vouchers linked to this loan
+            // Cancel and soft-delete disbursement, top-up, and receipt vouchers linked to this loan
             var vouchers = await context.Vouchers
                 .Include(v => v.Lines)
-                .Where(v => (v.ReferenceType == "Loan" || v.ReferenceType == "LoanTopUp")
-                         && v.ReferenceId == loan.Id
-                         && !v.IsDeleted)
+                .Where(v => !v.IsDeleted && (
+                    ((v.ReferenceType == "Loan" || v.ReferenceType == "LoanTopUp") && v.ReferenceId == loan.Id) ||
+                    (v.ReferenceType == "Receipt" && activeReceiptIds.Contains(v.ReferenceId)) ||
+                    activeReceiptVoucherIds.Contains(v.Id)))
                 .ToListAsync(ct);
 
             foreach (var voucher in vouchers)
@@ -558,27 +557,15 @@ public class LoanService : DbServiceBase, ILoanService
                 voucher.CancellationReason = $"Loan {loan.LoanNumber} deleted: {reason}";
                 voucher.IsPosted = false;
 
-                if (voucher.Lines.Count > 0)
-                {
-                    context.VoucherLines.RemoveRange(voucher.Lines);
-                }
-                context.Vouchers.Remove(voucher);
+                MarkSoftDeleted(voucher.Lines, utcNow);
+                MarkSoftDeleted(voucher, utcNow);
             }
 
-            if (loan.Notices.Count > 0)
-            {
-                context.Notices.RemoveRange(loan.Notices);
-            }
-            if (loan.LedgerEntries.Count > 0)
-            {
-                context.LoanLedgerEntries.RemoveRange(loan.LedgerEntries);
-            }
-            if (loan.Items.Count > 0)
-            {
-                context.LoanItems.RemoveRange(loan.Items);
-            }
-
-            context.Loans.Remove(loan);
+            MarkSoftDeleted(activeReceipts, utcNow);
+            MarkSoftDeleted(loan.Notices, utcNow);
+            MarkSoftDeleted(loan.LedgerEntries, utcNow);
+            MarkSoftDeleted(loan.Items, utcNow);
+            MarkSoftDeleted(loan, utcNow);
 
             await context.AuditLogs.AddAsync(new AuditLog
             {
@@ -588,7 +575,7 @@ public class LoanService : DbServiceBase, ILoanService
                 Timestamp = utcNow,
                 UserId = dto.UserId,
                 UserName = string.IsNullOrWhiteSpace(dto.UserName) ? dto.UserId.ToString() : dto.UserName,
-                OldValues = $"LoanNumber={loan.LoanNumber}; Amount={loan.LoanAmount:F2}; CustomerId={loan.CustomerId}; PledgeDate={loan.PledgeDate:yyyy-MM-dd}; NetWeight={loan.NetWeight:F3}",
+                OldValues = $"LoanNumber={loan.LoanNumber}; Amount={loan.LoanAmount:F2}; CustomerId={loan.CustomerId}; PledgeDate={loan.PledgeDate:yyyy-MM-dd}; NetWeight={loan.NetWeight:F3}; ReceiptsDeleted={activeReceipts.Count}",
                 NewValues = $"IsDeleted=True; Reason={reason}",
                 AffectedColumns = "IsDeleted,DeletedAtUtc"
             }, ct);
@@ -598,5 +585,20 @@ public class LoanService : DbServiceBase, ILoanService
 
             return true;
         });
+    }
+
+    private static void MarkSoftDeleted(Domain.Common.ISoftDeletable entity, DateTime utcNow)
+    {
+        entity.IsDeleted = true;
+        entity.DeletedAtUtc = utcNow;
+    }
+
+    private static void MarkSoftDeleted(IEnumerable<Domain.Common.ISoftDeletable> entities, DateTime utcNow)
+    {
+        foreach (var entity in entities)
+        {
+            entity.IsDeleted = true;
+            entity.DeletedAtUtc = utcNow;
+        }
     }
 }

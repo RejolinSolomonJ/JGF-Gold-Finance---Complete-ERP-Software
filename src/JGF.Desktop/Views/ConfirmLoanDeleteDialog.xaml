@@ -21,7 +21,7 @@
         <Border Grid.Row="0" Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,14">
             <StackPanel>
                 <TextBlock Text="⚠ DELETE MISTAKEN LOAN (கடன் நீக்கம்)" FontWeight="Bold" FontSize="14" Foreground="#B91C1C"/>
-                <TextBlock Text="This removes the loan from active records and reverses its disbursement voucher in Cash / Day Book."
+                <TextBlock Text="This deletes the loan along with any linked receipts and reverses its Cash / Day Book voucher entries."
                            FontSize="11" Foreground="#7F1D1D" TextWrapping="Wrap" Margin="0,4,0,0"/>
             </StackPanel>
         </Border>

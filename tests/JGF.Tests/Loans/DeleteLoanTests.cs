@@ -1,5 +1,6 @@
 using FluentAssertions;
 using JGF.Application.Loans;
+using JGF.Application.Receipts;
 using JGF.Application.Security;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
@@ -22,7 +23,10 @@ public class DeleteLoanTests
 
         context.LedgerHeads.AddRange(
             new LedgerHead { Code = "1001", Name = "Cash on Hand", AccountGroup = LedgerHeadType.Asset, NormalBalance = "Debit", OpeningBalance = 100000m },
-            new LedgerHead { Code = "1002", Name = "Jewel Loan Receivable", AccountGroup = LedgerHeadType.Asset, NormalBalance = "Debit" }
+            new LedgerHead { Code = "1002", Name = "Jewel Loan Receivable", AccountGroup = LedgerHeadType.Asset, NormalBalance = "Debit" },
+            new LedgerHead { Code = "4001", Name = "Interest Income", AccountGroup = LedgerHeadType.Income, NormalBalance = "Credit" },
+            new LedgerHead { Code = "4002", Name = "Penal Interest Income", AccountGroup = LedgerHeadType.Income, NormalBalance = "Credit" },
+            new LedgerHead { Code = "4004", Name = "Postal Charges", AccountGroup = LedgerHeadType.Income, NormalBalance = "Credit" }
         );
 
         context.SaveChanges();
@@ -148,13 +152,15 @@ public class DeleteLoanTests
     }
 
     [Fact]
-    public async Task DeleteLoanAsync_WithExistingReceipt_ShouldThrowInvalidOperation()
+    public async Task DeleteLoanAsync_WithExistingReceipt_SoftDeletesReceiptsAndRestoresDayBook()
     {
         using var context = CreateInMemoryContext();
         var (customer, scheme, jewelType) = await SeedLoanPrereqsAsync(context);
         var permissionService = new PermissionService();
         var masterService = new MasterDataService(context);
         var loanService = new LoanService(context, masterService, permissionService);
+        var receiptService = new ReceiptService(context, masterService, permissionService);
+        var reportService = new AccountingReportService(context, masterService, permissionService);
 
         var today = DateOnly.FromDateTime(DateTime.Today);
         var ownerId = Guid.NewGuid();
@@ -163,20 +169,44 @@ public class DeleteLoanTests
             new List<CreateLoanItemDto> { new(jewelType.Id, "Bangle", 1, 8m, 0m, 8m, 91.6m, 6500m, 52000m) },
             "Test Nominee", null, null, null, null, ownerId, UserRole.Owner));
 
-        context.Receipts.Add(new Receipt
-        {
-            ReceiptNumber = "R/2024-25/0001",
-            LoanId = loan.Id,
-            ReceiptDate = today,
-            ReceiptType = ReceiptType.InterestOnly,
-            PaymentMode = PaymentMode.Cash,
-            InterestAmount = 225m,
-            TotalAmount = 225m
-        });
-        await context.SaveChangesAsync();
+        var receipt = await receiptService.ProcessReceiptAsync(new CreateReceiptDto(
+            LoanId: loan.Id,
+            ReceiptDate: today,
+            ReceiptType: ReceiptType.Closure,
+            PaymentMode: PaymentMode.Cash,
+            PrincipalAmount: 15000m,
+            InterestAmount: 225m,
+            PenalInterestAmount: 0m,
+            PostalCharges: 0m,
+            OtherCharges: 0m,
+            OtherChargesDescription: null,
+            AdjustmentAmount: 0m,
+            AdjustmentReason: null,
+            ReferenceNumber: null,
+            InterestFromDate: today,
+            InterestToDate: today,
+            DaysCharged: 1,
+            UserId: ownerId,
+            UserRole: UserRole.Owner));
 
-        var act = () => loanService.DeleteLoanAsync(new DeleteLoanDto(loan.Id, "mistake", ownerId, UserRole.Owner));
-        await act.Should().ThrowAsync<InvalidOperationException>();
+        var deleted = await loanService.DeleteLoanAsync(new DeleteLoanDto(loan.Id, "mistake with receipt", ownerId, UserRole.Owner, "admin@jgf"));
+        deleted.Should().BeTrue();
+
+        (await context.Loans.FirstOrDefaultAsync(l => l.Id == loan.Id)).Should().BeNull();
+        (await context.Receipts.FirstOrDefaultAsync(r => r.Id == receipt.Id)).Should().BeNull();
+
+        var rawReceipt = await context.Receipts.IgnoreQueryFilters().FirstAsync(r => r.Id == receipt.Id);
+        rawReceipt.IsDeleted.Should().BeTrue();
+
+        var rawReceiptVoucher = await context.Vouchers.IgnoreQueryFilters()
+            .FirstAsync(v => v.ReferenceType == "Receipt" && v.ReferenceId == receipt.Id);
+        rawReceiptVoucher.IsDeleted.Should().BeTrue();
+        rawReceiptVoucher.IsCancelled.Should().BeTrue();
+
+        var dayBookAfter = await reportService.GetDayBookAsync(today, today);
+        dayBookAfter.ClosingCash.Should().Be(100000m);
+        dayBookAfter.TotalReceipts.Should().Be(0m);
+        dayBookAfter.TotalPayments.Should().Be(0m);
     }
 
     [Fact]
