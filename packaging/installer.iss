@@ -12,7 +12,7 @@
 #endif
 
 #define MyAppName "Jeba Gold Finance"
-#define MyAppPublisher "Jeba Gold Finance"
+#define MyAppPublisher "Lin's Infotech Comp Ltd."
 #define MyAppExeName "JGF.Desktop.exe"
 
 [Setup]
