@@ -378,8 +378,14 @@ public class MasterDataService :
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
-        var series = await context.NumberSerieses
-            .FirstOrDefaultAsync(n => n.SeriesType == type && n.FinancialYear == financialYear && n.SchemeId == schemeId, ct);
+        var series = schemeId.HasValue
+            ? await context.NumberSerieses.FirstOrDefaultAsync(
+                n => n.SeriesType == type && n.FinancialYear == financialYear && n.SchemeId == schemeId, ct)
+            : null;
+
+        // Fall back to the shared global series for this type & financial year when a new scheme has no dedicated series
+        series ??= await context.NumberSerieses.FirstOrDefaultAsync(
+            n => n.SeriesType == type && n.FinancialYear == financialYear && n.SchemeId == null, ct);
 
         if (series == null)
         {
@@ -387,7 +393,7 @@ public class MasterDataService :
             {
                 SeriesType = type,
                 FinancialYear = financialYear,
-                SchemeId = schemeId,
+                SchemeId = type == NumberSeriesType.LoanNumber ? null : schemeId,
                 Prefix = type switch
                 {
                     NumberSeriesType.CustomerCode => "C",
@@ -396,19 +402,70 @@ public class MasterDataService :
                     _ => "GL"
                 },
                 LastNumber = 0,
-                PadLength = 4,
-                Separator = "/"
+                PadLength = type == NumberSeriesType.LoanNumber || type == NumberSeriesType.CustomerCode ? 4 : 5,
+                Separator = type == NumberSeriesType.CustomerCode ? "" : "/"
             };
             await context.NumberSerieses.AddAsync(series, ct);
         }
 
-        series.LastNumber += 1;
-        await context.SaveChangesAsync(ct);
+        var prefixPattern = string.IsNullOrEmpty(series.Separator)
+            ? series.Prefix
+            : $"{series.Prefix}{series.Separator}{series.FinancialYear}{series.Separator}";
 
-        var numStr = series.LastNumber.ToString().PadLeft(series.PadLength, '0');
-        return string.IsNullOrEmpty(series.Separator) 
-            ? $"{series.Prefix}{numStr}" 
-            : $"{series.Prefix}{series.Separator}{series.FinancialYear}{series.Separator}{numStr}";
+        // Check existing DB numbers (including soft-deleted rows because unique indexes span all rows)
+        List<string> existingNumbers = type switch
+        {
+            NumberSeriesType.LoanNumber => await context.Loans
+                .IgnoreQueryFilters()
+                .Where(l => l.LoanNumber.StartsWith(prefixPattern))
+                .Select(l => l.LoanNumber)
+                .ToListAsync(ct),
+            NumberSeriesType.ReceiptNumber => await context.Receipts
+                .IgnoreQueryFilters()
+                .Where(r => r.ReceiptNumber.StartsWith(prefixPattern))
+                .Select(r => r.ReceiptNumber)
+                .ToListAsync(ct),
+            NumberSeriesType.VoucherNumber => await context.Vouchers
+                .IgnoreQueryFilters()
+                .Where(v => v.VoucherNumber.StartsWith(prefixPattern))
+                .Select(v => v.VoucherNumber)
+                .ToListAsync(ct),
+            NumberSeriesType.CustomerCode => await context.Customers
+                .IgnoreQueryFilters()
+                .Where(c => c.Code.StartsWith(prefixPattern))
+                .Select(c => c.Code)
+                .ToListAsync(ct),
+            _ => new List<string>()
+        };
+
+        int maxExistingSuffix = 0;
+        var existingSet = new HashSet<string>(existingNumbers, StringComparer.OrdinalIgnoreCase);
+        foreach (var num in existingNumbers)
+        {
+            if (num.Length > prefixPattern.Length &&
+                int.TryParse(num.AsSpan(prefixPattern.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) &&
+                parsed > maxExistingSuffix)
+            {
+                maxExistingSuffix = parsed;
+            }
+        }
+
+        series.LastNumber = Math.Max(series.LastNumber, maxExistingSuffix) + 1;
+
+        string candidate;
+        while (true)
+        {
+            var numStr = series.LastNumber.ToString().PadLeft(series.PadLength, '0');
+            candidate = $"{prefixPattern}{numStr}";
+            if (!existingSet.Contains(candidate))
+            {
+                break;
+            }
+            series.LastNumber += 1;
+        }
+
+        await context.SaveChangesAsync(ct);
+        return candidate;
     }
 
     public async Task<NumberSeries> CreateOrUpdateSeriesAsync(NumberSeries series, CancellationToken ct = default)

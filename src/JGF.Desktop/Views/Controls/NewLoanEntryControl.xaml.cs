@@ -618,7 +618,8 @@ public partial class NewLoanEntryControl : UserControl
         catch (Exception ex)
         {
             Log.Error(ex, "Loan issuance failed.");
-            MessageBox.Show($"Loan issuance failed: {ex.Message}", "Disbursal Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            var detail = ex.InnerException != null ? $"{ex.Message}\n\nDetails: {ex.InnerException.Message}" : ex.Message;
+            MessageBox.Show($"Loan issuance failed: {detail}", "Disbursal Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
