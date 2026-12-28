@@ -123,9 +123,17 @@ public partial class BankMasterControl : UserControl
         if (_selectedBank == null) return;
         if (MessageBox.Show($"Delete bank '{_selectedBank.Name}'?", "Confirm Delete", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
         {
-            await _bankService.SoftDeleteBankAsync(_selectedBank.Id);
-            OnNewBankClick(sender, e);
-            await LoadBanksAsync();
+            try
+            {
+                await _bankService.SoftDeleteBankAsync(_selectedBank.Id);
+                OnNewBankClick(sender, e);
+                await LoadBanksAsync();
+            }
+            catch (Exception ex)
+            {
+                var detail = ex.InnerException?.Message ?? ex.Message;
+                MessageBox.Show($"Could not delete bank:\n\n{detail}", "Delete Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
     }
 }

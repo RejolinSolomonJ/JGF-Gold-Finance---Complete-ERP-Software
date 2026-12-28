@@ -26,12 +26,21 @@ public partial class NumberSeriesMasterControl : UserControl
     {
         if (GridSeries.ItemsSource is IEnumerable<NumberSeries> seriesList)
         {
-            foreach (var s in seriesList)
+            try
             {
-                await _seriesService.CreateOrUpdateSeriesAsync(s);
+                foreach (var s in seriesList)
+                {
+                    if (string.IsNullOrWhiteSpace(s.Prefix) || string.IsNullOrWhiteSpace(s.FinancialYear)) continue;
+                    await _seriesService.CreateOrUpdateSeriesAsync(s);
+                }
+                MessageBox.Show("Number series updated successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+                await LoadAsync();
             }
-            MessageBox.Show("Number series updated successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
-            await LoadAsync();
+            catch (Exception ex)
+            {
+                var detail = ex.InnerException?.Message ?? ex.Message;
+                MessageBox.Show($"Could not save number series:\n\n{detail}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
     }
 }

@@ -87,9 +87,17 @@ public partial class JewelTypeMasterControl : UserControl
         if (_selected == null) return;
         if (MessageBox.Show($"Delete '{_selected.Name}'?", "Confirm", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
         {
-            await _jewelService.SoftDeleteJewelTypeAsync(_selected.Id);
-            OnNewTypeClick(sender, e);
-            await LoadAsync();
+            try
+            {
+                await _jewelService.SoftDeleteJewelTypeAsync(_selected.Id);
+                OnNewTypeClick(sender, e);
+                await LoadAsync();
+            }
+            catch (Exception ex)
+            {
+                var detail = ex.InnerException?.Message ?? ex.Message;
+                MessageBox.Show($"Could not delete jewel type:\n\n{detail}", "Delete Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
     }
 }

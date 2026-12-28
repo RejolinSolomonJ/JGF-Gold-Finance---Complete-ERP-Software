@@ -496,15 +496,58 @@ public class MasterDataService :
 
     public async Task<NumberSeries> CreateOrUpdateSeriesAsync(NumberSeries series, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(series.Prefix))
+            throw new ArgumentException("Number series Prefix cannot be empty.");
+        if (string.IsNullOrWhiteSpace(series.FinancialYear))
+            throw new ArgumentException("Financial Year cannot be empty.");
+        if (series.LastNumber < 0)
+            throw new ArgumentException("Last Number cannot be negative.");
+        if (series.PadLength < 1 || series.PadLength > 10)
+            throw new ArgumentException("Pad Length must be between 1 and 10.");
+
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
-        if (series.Id == Guid.Empty)
-            await context.NumberSerieses.AddAsync(series, ct);
-        else
-            context.NumberSerieses.Update(series);
+        var prefixTrim = series.Prefix.Trim();
+        var fyTrim = series.FinancialYear.Trim();
 
-        await context.SaveChangesAsync(ct);
-        return series;
+        var existing = await context.NumberSerieses
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(n => n.Id == series.Id, ct);
+
+        var dup = await context.NumberSerieses
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .AnyAsync(n => n.Id != series.Id
+                        && n.SeriesType == series.SeriesType
+                        && n.Prefix == prefixTrim
+                        && n.FinancialYear == fyTrim
+                        && n.SchemeId == series.SchemeId, ct);
+        if (dup)
+        {
+            throw new InvalidOperationException($"A {series.SeriesType} series with Prefix '{prefixTrim}' and FY '{fyTrim}' already exists.");
+        }
+
+        if (existing == null)
+        {
+            series.Prefix = prefixTrim;
+            series.FinancialYear = fyTrim;
+            await context.NumberSerieses.AddAsync(series, ct);
+            await context.SaveChangesAsync(ct);
+            return series;
+        }
+        else
+        {
+            existing.Prefix = prefixTrim;
+            existing.FinancialYear = fyTrim;
+            existing.LastNumber = series.LastNumber;
+            existing.PadLength = series.PadLength;
+            existing.Separator = series.Separator ?? "/";
+            existing.IsActive = series.IsActive;
+            existing.IsDeleted = false;
+            existing.DeletedAtUtc = null;
+            await context.SaveChangesAsync(ct);
+            return existing;
+        }
     }
 }

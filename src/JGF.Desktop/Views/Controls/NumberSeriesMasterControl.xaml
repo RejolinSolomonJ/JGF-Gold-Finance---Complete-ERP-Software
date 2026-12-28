@@ -11,7 +11,8 @@
 
         <TextBlock Grid.Row="0" Text="NUMBER SERIES CONFIGURATION (GAPLESS SEQUENCE)" FontWeight="Bold" FontSize="16" Foreground="#B8860B" Margin="0,0,0,12"/>
 
-        <DataGrid x:Name="GridSeries" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="False" BorderBrush="#CCCCCC">
+        <DataGrid x:Name="GridSeries" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="False"
+                  CanUserAddRows="False" CanUserDeleteRows="False" BorderBrush="#CCCCCC">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Series Type" Binding="{Binding SeriesType}" IsReadOnly="True" Width="140"/>
                 <DataGridTextColumn Header="Prefix" Binding="{Binding Prefix}" Width="90"/>

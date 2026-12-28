@@ -82,8 +82,12 @@ public partial class App : System.Windows.Application
             Log.Error(args.Exception, "Unhandled UI Dispatcher Exception caught: {Message}", args.Exception.Message);
             args.Handled = true; // Keep app running!
 
+            var detail = args.Exception.InnerException != null
+                ? $"{args.Exception.Message}\n\nDetails: {args.Exception.InnerException.Message}"
+                : args.Exception.Message;
+
             MessageBox.Show(
-                $"An unexpected error occurred:\n\n{args.Exception.Message}\n\nThe application has safely recovered and remains open. Detailed diagnostics have been logged to the Logs folder.",
+                $"An unexpected error occurred:\n\n{detail}\n\nThe application has safely recovered and remains open. Detailed diagnostics have been logged to the Logs folder.",
                 "JGF — Error Recovered",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);

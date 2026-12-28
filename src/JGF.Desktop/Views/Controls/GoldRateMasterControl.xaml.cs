@@ -53,9 +53,17 @@ public partial class GoldRateMasterControl : UserControl
             Source = TxtSource.Text.Trim()
         };
 
-        await _goldService.SetDailyRateAsync(rate);
-        MessageBox.Show("Gold rate saved successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
-        await LoadAsync();
+        try
+        {
+            await _goldService.SetDailyRateAsync(rate);
+            MessageBox.Show("Gold rate saved successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            MessageBox.Show($"Could not save gold rate:\n\n{detail}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 }
 

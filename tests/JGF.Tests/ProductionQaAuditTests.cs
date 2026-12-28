@@ -225,4 +225,37 @@ public class ProductionQaAuditTests
         var dcAudit = await ctx.AuditLogs.FirstAsync(a => a.TableName == "DayCloses");
         JsonDocument.Parse(dcAudit.NewValues!).RootElement.GetProperty("Action").GetString().Should().Be("DayReopened");
     }
+
+    [Fact]
+    public async Task CreateOrUpdateSeriesAsync_NewEntityWithGeneratedGuid_ShouldInsertAndDetectDuplicates()
+    {
+        using var ctx = CreateContext();
+        var master = new MasterDataService(ctx);
+
+        var created = await master.CreateOrUpdateSeriesAsync(new NumberSeries
+        {
+            SeriesType = NumberSeriesType.LoanNumber,
+            Prefix = "GL",
+            FinancialYear = "2024-25",
+            LastNumber = 7,
+            PadLength = 4,
+            Separator = "/"
+        });
+        created.LastNumber.Should().Be(7);
+
+        created.LastNumber = 8;
+        var updated = await master.CreateOrUpdateSeriesAsync(created);
+        updated.LastNumber.Should().Be(8);
+
+        var dupAct = () => master.CreateOrUpdateSeriesAsync(new NumberSeries
+        {
+            SeriesType = NumberSeriesType.LoanNumber,
+            Prefix = "GL",
+            FinancialYear = "2024-25",
+            LastNumber = 1,
+            PadLength = 4,
+            Separator = "/"
+        });
+        await dupAct.Should().ThrowAsync<InvalidOperationException>();
+    }
 }
