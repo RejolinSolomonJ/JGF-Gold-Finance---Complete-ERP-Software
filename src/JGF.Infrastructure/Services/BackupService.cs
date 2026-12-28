@@ -93,6 +93,7 @@ public class BackupService : DbServiceBase, IBackupService
             }
 
             bool dumpOk = false;
+            string dumpError = string.Empty;
             try
             {
                 using var process = Process.Start(processInfo);
@@ -103,19 +104,26 @@ public class BackupService : DbServiceBase, IBackupService
                     dumpOk = process.ExitCode == 0 && File.Exists(rawDumpPath);
                     if (!dumpOk)
                     {
+                        dumpError = $"pg_dump exited with code {process.ExitCode}: {err}".Trim();
                         _logger.LogWarning("pg_dump exited with code {Code}: {Error}", process.ExitCode, err);
                     }
                 }
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "pg_dump tool not found or failed. Creating fallback schema dump.");
+                dumpError = $"PostgreSQL backup tool (pg_dump) was not found or failed: {ex.Message}. Run backups from the Server PC (PC1) where PostgreSQL is installed.";
+                _logger.LogWarning(ex, "pg_dump tool not found or failed.");
             }
 
             if (!dumpOk)
             {
-                var script = context.Database.GenerateCreateScript();
-                await File.WriteAllTextAsync(rawDumpPath, script, ct);
+                if (File.Exists(rawDumpPath))
+                {
+                    File.Delete(rawDumpPath);
+                }
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(dumpError)
+                    ? "Database backup failed because pg_dump did not produce a backup file."
+                    : dumpError);
             }
 
             // Encrypt using AES-256

@@ -111,8 +111,19 @@ public class BankRepledgeService : DbServiceBase, IBankRepledgeService
     {
         _permissionService.EnsurePermission(dto.UserRole, Permission.ManageBankRepledge);
 
+        if (string.IsNullOrWhiteSpace(dto.PledgeNumber))
+            throw new ArgumentException("Bank Pledge Number is required.");
+        if (dto.LoanIdsToPledge == null || dto.LoanIdsToPledge.Count == 0)
+            throw new ArgumentException("Please select at least one loan to re-pledge.");
+
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
+
+        var pledgeNoNorm = dto.PledgeNumber.Trim().ToLower();
+        if (await context.BankPledges.IgnoreQueryFilters().AsNoTracking().AnyAsync(b => b.PledgeNumber.ToLower() == pledgeNoNorm, ct))
+        {
+            throw new InvalidOperationException($"A Bank Re-Pledge with Pledge Number '{dto.PledgeNumber.Trim()}' already exists.");
+        }
 
         var bank = await context.Banks.FindAsync(new object[] { dto.BankId }, ct)
             ?? throw new ArgumentException("Selected Bank/NBFC not found.");
@@ -262,7 +273,31 @@ public class BankRepledgeService : DbServiceBase, IBankRepledgeService
             }
 
             rzSeries.LastNumber += 1;
-            var rzNumber = $"RZ/{fy}/{rzSeries.LastNumber:D5}";
+            var rzPrefix = $"RZ/{fy}/";
+            var existingRz = await context.Set<BankPayment>()
+                .IgnoreQueryFilters()
+                .Where(p => p.RzReceiptNumber.StartsWith(rzPrefix))
+                .Select(p => p.RzReceiptNumber)
+                .ToListAsync(ct);
+            var existingRzSet = new HashSet<string>(existingRz, StringComparer.OrdinalIgnoreCase);
+            int maxRzSuffix = 0;
+            foreach (var r in existingRz)
+            {
+                if (r.Length > rzPrefix.Length &&
+                    int.TryParse(r.AsSpan(rzPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) &&
+                    parsed > maxRzSuffix)
+                {
+                    maxRzSuffix = parsed;
+                }
+            }
+            rzSeries.LastNumber = Math.Max(rzSeries.LastNumber, maxRzSuffix + 1);
+            string rzNumber;
+            while (true)
+            {
+                rzNumber = $"{rzPrefix}{rzSeries.LastNumber:D5}";
+                if (!existingRzSet.Contains(rzNumber)) break;
+                rzSeries.LastNumber += 1;
+            }
 
             var totalAmount = dto.PrincipalPaid + dto.InterestPaid + dto.PostalCharges;
 
@@ -349,11 +384,12 @@ public class BankRepledgeService : DbServiceBase, IBankRepledgeService
             };
 
             int line = 1;
+            var cashHeadFallback = headCash ?? throw new InvalidOperationException("Cash ledger head 1001 is not configured.");
             if (dto.PrincipalPaid > 0)
             {
                 voucher.Lines.Add(new VoucherLine
                 {
-                    LedgerHeadId = headBankLoan!.Id,
+                    LedgerHeadId = (headBankLoan ?? cashHeadFallback).Id,
                     DebitAmount = dto.PrincipalPaid,
                     CreditAmount = 0m,
                     Narration = $"Principal repaid on bank pledge {bankPledge.PledgeNumber}",
@@ -365,7 +401,7 @@ public class BankRepledgeService : DbServiceBase, IBankRepledgeService
             {
                 voucher.Lines.Add(new VoucherLine
                 {
-                    LedgerHeadId = headInterestExp!.Id,
+                    LedgerHeadId = (headInterestExp ?? cashHeadFallback).Id,
                     DebitAmount = dto.InterestPaid,
                     CreditAmount = 0m,
                     Narration = $"Interest paid on bank pledge {bankPledge.PledgeNumber}",
@@ -377,7 +413,7 @@ public class BankRepledgeService : DbServiceBase, IBankRepledgeService
             {
                 voucher.Lines.Add(new VoucherLine
                 {
-                    LedgerHeadId = headPostalExp!.Id,
+                    LedgerHeadId = (headPostalExp ?? headInterestExp ?? cashHeadFallback).Id,
                     DebitAmount = dto.PostalCharges,
                     CreditAmount = 0m,
                     Narration = $"Bank postal/notice charges on pledge {bankPledge.PledgeNumber}",
@@ -387,7 +423,7 @@ public class BankRepledgeService : DbServiceBase, IBankRepledgeService
 
             voucher.Lines.Add(new VoucherLine
             {
-                LedgerHeadId = headCash!.Id,
+                LedgerHeadId = cashHeadFallback.Id,
                 DebitAmount = 0m,
                 CreditAmount = totalAmount,
                 Narration = $"Cash payment to {bankPledge.Bank.Name} under #{rzNumber}",

@@ -209,6 +209,8 @@ public class LoanService : DbServiceBase, ILoanService
 
             if (headJewelLoan != null && headCash != null)
             {
+                Guid? postedById = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
+                    ? dto.UserId : null;
                 var voucherNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
                 var voucher = new Voucher
                 {
@@ -220,7 +222,7 @@ public class LoanService : DbServiceBase, ILoanService
                     Narration = $"Disbursement for Loan {loan.LoanNumber} to {customer.FullName}",
                     IsPosted = true,
                     PostedAtUtc = DateTime.UtcNow,
-                    PostedByUserId = dto.UserId,
+                    PostedByUserId = postedById,
                     ReferenceType = "Loan",
                     ReferenceId = loan.Id
                 };
@@ -307,6 +309,8 @@ public class LoanService : DbServiceBase, ILoanService
 
             if (headJewelLoan != null && headCash != null)
             {
+                Guid? postedById = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
+                    ? dto.UserId : null;
                 var voucherNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
                 var voucher = new Voucher
                 {
@@ -318,7 +322,7 @@ public class LoanService : DbServiceBase, ILoanService
                     Narration = $"Top-up on Loan {loan.LoanNumber}",
                     IsPosted = true,
                     PostedAtUtc = DateTime.UtcNow,
-                    PostedByUserId = dto.UserId,
+                    PostedByUserId = postedById,
                     ReferenceType = "LoanTopUp",
                     ReferenceId = loan.Id
                 };
@@ -370,14 +374,70 @@ public class LoanService : DbServiceBase, ILoanService
             var isRelational = context.Database.IsRelational();
             await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
 
-            // 1. Create renewal closure receipt for the old loan
+            // 1. Create renewal voucher (required by Receipt.VoucherId FK) and renewal closure receipt
             var fy = "2024-25";
             var rNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.ReceiptNumber, fy, null, ct);
+            var vNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
+            Guid? renewalPostedById = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
+                ? dto.UserId : null;
+
+            var headCash = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1001", ct);
+            var headInterest = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4001", ct);
+            var headJewelLoan = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1002", ct);
+
+            var renewalVoucher = new Voucher
+            {
+                VoucherNumber = vNumber,
+                VoucherDate = dto.RenewalDate,
+                VoucherType = dto.InterestPaidAmount > 0 ? VoucherType.Receipt : VoucherType.Journal,
+                TotalDebit = dto.InterestPaidAmount,
+                TotalCredit = dto.InterestPaidAmount,
+                Narration = $"Loan renewal settlement for {oldLoan.LoanNumber}",
+                IsPosted = true,
+                PostedAtUtc = DateTime.UtcNow,
+                PostedByUserId = renewalPostedById,
+                ReferenceType = "LoanRenewal",
+                ReferenceId = oldLoan.Id
+            };
+
+            if (dto.InterestPaidAmount > 0 && headCash != null && headInterest != null)
+            {
+                renewalVoucher.Lines.Add(new VoucherLine
+                {
+                    LedgerHeadId = headCash.Id,
+                    DebitAmount = dto.InterestPaidAmount,
+                    CreditAmount = 0m,
+                    Narration = $"Renewal interest received on {oldLoan.LoanNumber}",
+                    LineOrder = 1
+                });
+                renewalVoucher.Lines.Add(new VoucherLine
+                {
+                    LedgerHeadId = headInterest.Id,
+                    DebitAmount = 0m,
+                    CreditAmount = dto.InterestPaidAmount,
+                    Narration = $"Renewal interest income {oldLoan.LoanNumber}",
+                    LineOrder = 2
+                });
+            }
+            else if (headJewelLoan != null)
+            {
+                renewalVoucher.Lines.Add(new VoucherLine
+                {
+                    LedgerHeadId = headJewelLoan.Id,
+                    DebitAmount = 0m,
+                    CreditAmount = 0m,
+                    Narration = $"Principal rolled over on renewal of {oldLoan.LoanNumber}",
+                    LineOrder = 1
+                });
+            }
+
+            await context.Vouchers.AddAsync(renewalVoucher, ct);
 
             var closingReceipt = new Receipt
             {
                 ReceiptNumber = rNumber,
                 LoanId = oldLoan.Id,
+                VoucherId = renewalVoucher.Id,
                 ReceiptDate = dto.RenewalDate,
                 ReceiptType = ReceiptType.Renewal,
                 PaymentMode = PaymentMode.Cash,
@@ -567,16 +627,33 @@ public class LoanService : DbServiceBase, ILoanService
             MarkSoftDeleted(loan.Items, utcNow);
             MarkSoftDeleted(loan, utcNow);
 
+            var rawAuditUser = string.IsNullOrWhiteSpace(dto.UserName) ? dto.UserId.ToString() : dto.UserName.Trim();
+            var safeAuditUser = rawAuditUser.Length > 50 ? rawAuditUser[..50] : rawAuditUser;
+            Guid? auditUserId = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
+                ? dto.UserId : null;
+
             await context.AuditLogs.AddAsync(new AuditLog
             {
                 TableName = "Loans",
                 RecordId = loan.Id,
                 Action = AuditAction.Delete,
                 Timestamp = utcNow,
-                UserId = dto.UserId,
-                UserName = string.IsNullOrWhiteSpace(dto.UserName) ? dto.UserId.ToString() : dto.UserName,
-                OldValues = $"LoanNumber={loan.LoanNumber}; Amount={loan.LoanAmount:F2}; CustomerId={loan.CustomerId}; PledgeDate={loan.PledgeDate:yyyy-MM-dd}; NetWeight={loan.NetWeight:F3}; ReceiptsDeleted={activeReceipts.Count}",
-                NewValues = $"IsDeleted=True; Reason={reason}",
+                UserId = auditUserId,
+                UserName = safeAuditUser,
+                OldValues = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    loan.LoanNumber,
+                    Amount = loan.LoanAmount,
+                    loan.CustomerId,
+                    PledgeDate = loan.PledgeDate.ToString("yyyy-MM-dd"),
+                    loan.NetWeight,
+                    ReceiptsDeleted = activeReceipts.Count
+                }),
+                NewValues = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    IsDeleted = true,
+                    Reason = reason
+                }),
                 AffectedColumns = "IsDeleted,DeletedAtUtc"
             }, ct);
 

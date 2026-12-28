@@ -127,7 +127,9 @@ public partial class DayEndCloseControl : UserControl
 
         try
         {
-            await _dayCloseService.ReopenDayAsync(_today, reason, Guid.Empty, UserRole.Owner);
+            var userId = _currentUser?.Id ?? Guid.Empty;
+            var userRole = _currentUser?.Role ?? UserRole.Cashier;
+            await _dayCloseService.ReopenDayAsync(_today, reason, userId, userRole);
             MessageBox.Show("Day reopened. Entries are now permitted.", "Reopened", MessageBoxButton.OK, MessageBoxImage.Information);
             await LoadDayStatusAsync();
         }

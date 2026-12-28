@@ -685,6 +685,8 @@ public class JlReportService : DbServiceBase, IJlReportService
 
             var fy = "2024-25";
             var voucherNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
+            Guid? postedById = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
+                ? dto.UserId : null;
 
             // Balanced double-entry voucher: Debit Cash (1001), Credit Postal Charges Recovered (4004)
             var voucher = new Voucher
@@ -697,7 +699,7 @@ public class JlReportService : DbServiceBase, IJlReportService
                 Narration = $"Postal charge recovery for Loan {loan.LoanNumber}: {dto.Narration}",
                 IsPosted = true,
                 PostedAtUtc = DateTime.UtcNow,
-                PostedByUserId = dto.UserId,
+                PostedByUserId = postedById,
                 ReferenceType = "PostalCharge",
                 ReferenceId = loan.Id
             };

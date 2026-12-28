@@ -161,11 +161,18 @@ public partial class SchemeMasterControl : UserControl
     {
         if (_selectedScheme == null) return;
         var confirm = MessageBox.Show($"Soft delete scheme '{_selectedScheme.Name}'?", "Confirm Delete", MessageBoxButton.YesNo, MessageBoxImage.Question);
-        if (confirm == MessageBoxResult.Yes)
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
         {
             await _schemeService.SoftDeleteSchemeAsync(_selectedScheme.Id);
             OnNewSchemeClick(sender, e);
             await LoadSchemesAsync();
+        }
+        catch (Exception ex)
+        {
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            MessageBox.Show($"Could not delete scheme:\n\n{detail}", "Delete Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 }

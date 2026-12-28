@@ -56,30 +56,38 @@ public partial class LedgerHeadMasterControl : UserControl
 
         Enum.TryParse<LedgerHeadType>(CmbGroup.Text, out var group);
 
-        if (_selected == null)
+        try
         {
-            var head = new LedgerHead
+            if (_selected == null)
             {
-                Code = TxtCode.Text.Trim(),
-                Name = TxtName.Text.Trim(),
-                AccountGroup = group,
-                NormalBalance = CmbBalance.Text,
-                Description = TxtDesc.Text.Trim()
-            };
-            await _accService.CreateLedgerHeadAsync(head);
-        }
-        else
-        {
-            _selected.Code = TxtCode.Text.Trim();
-            _selected.Name = TxtName.Text.Trim();
-            _selected.AccountGroup = group;
-            _selected.NormalBalance = CmbBalance.Text;
-            _selected.Description = TxtDesc.Text.Trim();
-            await _accService.UpdateLedgerHeadAsync(_selected);
-        }
+                var head = new LedgerHead
+                {
+                    Code = TxtCode.Text.Trim(),
+                    Name = TxtName.Text.Trim(),
+                    AccountGroup = group,
+                    NormalBalance = CmbBalance.Text,
+                    Description = TxtDesc.Text.Trim()
+                };
+                await _accService.CreateLedgerHeadAsync(head);
+            }
+            else
+            {
+                _selected.Code = TxtCode.Text.Trim();
+                _selected.Name = TxtName.Text.Trim();
+                _selected.AccountGroup = group;
+                _selected.NormalBalance = CmbBalance.Text;
+                _selected.Description = TxtDesc.Text.Trim();
+                await _accService.UpdateLedgerHeadAsync(_selected);
+            }
 
-        MessageBox.Show("Saved successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
-        await LoadAsync();
+            MessageBox.Show("Saved successfully!", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            MessageBox.Show($"Could not save ledger head:\n\n{detail}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private async void OnDeleteHeadClick(object sender, RoutedEventArgs e)
@@ -93,9 +101,17 @@ public partial class LedgerHeadMasterControl : UserControl
 
         if (MessageBox.Show($"Delete ledger head '{_selected.Name}'?", "Confirm Delete", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
         {
-            await _accService.SoftDeleteLedgerHeadAsync(_selected.Id);
-            OnNewHeadClick(sender, e);
-            await LoadAsync();
+            try
+            {
+                await _accService.SoftDeleteLedgerHeadAsync(_selected.Id);
+                OnNewHeadClick(sender, e);
+                await LoadAsync();
+            }
+            catch (Exception ex)
+            {
+                var detail = ex.InnerException?.Message ?? ex.Message;
+                MessageBox.Show($"Could not delete ledger head:\n\n{detail}", "Delete Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
     }
 }

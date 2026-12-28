@@ -58,15 +58,18 @@ public class DayCloseService : DbServiceBase, IDayCloseService
 
         var db = await _accountingReport.GetDayBookAsync(date, date, ct);
 
-        var activeLoansCount = await context.Loans
+        var activeLoansData = await context.Loans
             .AsNoTracking()
             .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid)
-            .CountAsync(ct);
+            .Select(l => new
+            {
+                l.LoanAmount,
+                PrincipalPaid = l.Receipts.Where(r => !r.IsDeleted).Sum(r => (decimal?)r.PrincipalAmount) ?? 0m
+            })
+            .ToListAsync(ct);
 
-        var activeLoansSum = await context.Loans
-            .AsNoTracking()
-            .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid)
-            .SumAsync(l => l.LoanAmount, ct);
+        var activeLoansCount = activeLoansData.Count;
+        var activeLoansSum = activeLoansData.Sum(l => Math.Max(0m, l.LoanAmount - l.PrincipalPaid));
 
         return new DayCloseStatusDto(
             date,
@@ -108,7 +111,7 @@ public class DayCloseService : DbServiceBase, IDayCloseService
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
-        var dayClose = await context.DayCloses.FirstOrDefaultAsync(d => d.CloseDate == date, ct);
+        var dayClose = await context.DayCloses.IgnoreQueryFilters().FirstOrDefaultAsync(d => d.CloseDate == date, ct);
         if (dayClose == null)
         {
             dayClose = new DayClose
@@ -116,6 +119,17 @@ public class DayCloseService : DbServiceBase, IDayCloseService
                 CloseDate = date
             };
             await context.DayCloses.AddAsync(dayClose, ct);
+        }
+        else if (dayClose.IsDeleted)
+        {
+            dayClose.IsDeleted = false;
+            dayClose.DeletedAtUtc = null;
+        }
+
+        Guid? closedById = null;
+        if (userId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == userId, ct))
+        {
+            closedById = userId;
         }
 
         dayClose.OpeningCash = status.OpeningCash;
@@ -127,7 +141,7 @@ public class DayCloseService : DbServiceBase, IDayCloseService
         dayClose.TotalLoansActive = status.ActiveLoansCount;
         dayClose.TotalOutstandingPrincipal = status.TotalOutstandingPrincipal;
         dayClose.Status = DayCloseStatus.Closed;
-        dayClose.ClosedByUserId = userId;
+        dayClose.ClosedByUserId = closedById;
         dayClose.ClosedAtUtc = DateTime.UtcNow;
         dayClose.Remarks = remarks;
 
@@ -138,13 +152,13 @@ public class DayCloseService : DbServiceBase, IDayCloseService
         {
             try
             {
-                await _backupService.CreateBackupAsync("DayCloseDefaultMasterKey2026", BackupType.Scheduled, userId, CancellationToken.None);
+                await _backupService.CreateBackupAsync("DayCloseDefaultMasterKey2026", BackupType.Scheduled, closedById, CancellationToken.None);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Scheduled backup after day-end close failed.");
             }
-        }, ct);
+        });
 
         return dayClose;
     }
@@ -173,20 +187,28 @@ public class DayCloseService : DbServiceBase, IDayCloseService
         var dayClose = await context.DayCloses.FirstOrDefaultAsync(d => d.CloseDate == date, ct)
             ?? throw new ArgumentException("Day close record not found.");
 
-        dayClose.Status = DayCloseStatus.Reopened;
-        dayClose.ReopenedByUserId = userId;
-        dayClose.ReopenedAtUtc = DateTime.UtcNow;
-        dayClose.Remarks += $" [Reopened: {reopenReason}]";
+        Guid? reopenedById = null;
+        if (userId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == userId, ct))
+        {
+            reopenedById = userId;
+        }
 
-        // Audit log
+        dayClose.Status = DayCloseStatus.Reopened;
+        dayClose.ReopenedByUserId = reopenedById;
+        dayClose.ReopenedAtUtc = DateTime.UtcNow;
+        dayClose.Remarks = string.IsNullOrWhiteSpace(dayClose.Remarks)
+            ? $"[Reopened: {reopenReason}]"
+            : $"{dayClose.Remarks} [Reopened: {reopenReason}]";
+
+        // Audit log (valid jsonb)
         var audit = new AuditLog
         {
             TableName = "DayCloses",
             RecordId = dayClose.Id,
             Action = AuditAction.Update,
             Timestamp = DateTime.UtcNow,
-            UserId = userId,
-            NewValues = $"{{\"Action\": \"DayReopened\", \"Date\": \"{date:yyyy-MM-dd}\", \"Reason\": \"{reopenReason}\"}}"
+            UserId = reopenedById,
+            NewValues = System.Text.Json.JsonSerializer.Serialize(new { Action = "DayReopened", Date = date.ToString("yyyy-MM-dd"), Reason = reopenReason })
         };
         await context.AuditLogs.AddAsync(audit, ct);
 

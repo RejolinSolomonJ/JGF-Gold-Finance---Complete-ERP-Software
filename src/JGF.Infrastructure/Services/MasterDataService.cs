@@ -86,6 +86,12 @@ public class MasterDataService :
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
+        var codeNorm = customer.Code.Trim().ToLower();
+        if (await context.Customers.IgnoreQueryFilters().AsNoTracking().AnyAsync(c => c.Id != customer.Id && c.Code.ToLower() == codeNorm, ct))
+        {
+            throw new InvalidOperationException($"Another customer already uses Code '{customer.Code}'.");
+        }
+
         context.Customers.Update(customer);
         await context.SaveChangesAsync(ct);
         return customer;
@@ -255,9 +261,11 @@ public class MasterDataService :
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
-        var existing = await context.GoldRates.FirstOrDefaultAsync(g => g.Date == rate.Date, ct);
+        var existing = await context.GoldRates.IgnoreQueryFilters().FirstOrDefaultAsync(g => g.Date == rate.Date, ct);
         if (existing != null)
         {
+            existing.IsDeleted = false;
+            existing.DeletedAtUtc = null;
             existing.RatePerGram = rate.RatePerGram;
             existing.Rate22K = rate.Rate22K;
             existing.Rate18K = rate.Rate18K;
@@ -337,6 +345,18 @@ public class MasterDataService :
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
+        var codeNorm = ledgerHead.Code.Trim().ToLower();
+        var existing = await context.LedgerHeads
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(l => l.Code.ToLower() == codeNorm, ct);
+        if (existing != null)
+        {
+            throw new InvalidOperationException(existing.IsDeleted
+                ? $"Account code '{ledgerHead.Code}' was previously deleted. Please use a different unique Code."
+                : $"An account with Code '{ledgerHead.Code}' ('{existing.Name}') already exists.");
+        }
+
         await context.LedgerHeads.AddAsync(ledgerHead, ct);
         await context.SaveChangesAsync(ct);
         return ledgerHead;
@@ -346,6 +366,12 @@ public class MasterDataService :
     {
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
+
+        var codeNorm = ledgerHead.Code.Trim().ToLower();
+        if (await context.LedgerHeads.IgnoreQueryFilters().AsNoTracking().AnyAsync(l => l.Id != ledgerHead.Id && l.Code.ToLower() == codeNorm, ct))
+        {
+            throw new InvalidOperationException($"Another account already uses Code '{ledgerHead.Code}'.");
+        }
 
         context.LedgerHeads.Update(ledgerHead);
         await context.SaveChangesAsync(ct);

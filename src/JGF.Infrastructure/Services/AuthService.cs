@@ -157,7 +157,8 @@ public class AuthService : DbServiceBase, IAuthService
         await using var scope = await GetContextAsync(ct);
         var context = scope.Context;
 
-        var exists = await context.Users.AnyAsync(u => u.Username == username, ct);
+        var normUser = username.Trim().ToLower();
+        var exists = await context.Users.IgnoreQueryFilters().AnyAsync(u => u.Username.ToLower() == normUser, ct);
         if (exists)
         {
             throw new InvalidOperationException($"Username '{username}' already exists.");
@@ -165,7 +166,7 @@ public class AuthService : DbServiceBase, IAuthService
 
         var user = new User
         {
-            Username = username,
+            Username = username.Trim(),
             PasswordHash = _passwordHasher.HashPassword(password),
             FullName = fullName,
             Role = role,
@@ -205,10 +206,15 @@ public class AuthService : DbServiceBase, IAuthService
     {
         try
         {
+            var safeUserName = string.IsNullOrEmpty(username)
+                ? null
+                : (username.Length > 50 ? username[..50] : username);
+
             var log = new AuditLog
             {
+                RecordId = userId ?? Guid.Empty,
                 UserId = userId,
-                UserName = username,
+                UserName = safeUserName,
                 Action = action,
                 TableName = "Users",
                 IpAddress = ipAddress,

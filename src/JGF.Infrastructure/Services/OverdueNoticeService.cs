@@ -444,11 +444,17 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
         var fy = "2024-25";
         var voucherNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
 
-        var headCash = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1001", ct);
-        var headJewelLoan = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1002", ct);
-        var headInterest = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4001", ct);
+        var headCash = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1001", ct)
+            ?? throw new InvalidOperationException("Cash ledger head 1001 not configured.");
+        var headJewelLoan = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1002", ct)
+            ?? throw new InvalidOperationException("Jewel Loan Receivable ledger head 1002 not configured.");
+        var headInterest = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4001", ct)
+            ?? throw new InvalidOperationException("Interest Income ledger head 4001 not configured.");
         var headSurplus = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "2002", ct);
-        var headDeficit = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "5005", ct);
+        var headDeficit = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "5005", ct) ?? headCash;
+
+        Guid? postedById = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
+            ? dto.UserId : null;
 
         var voucher = new Voucher
         {
@@ -460,7 +466,7 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
             Narration = $"Auction settlement for Loan #{loan.LoanNumber} ({loan.Customer.FullName})",
             IsPosted = true,
             PostedAtUtc = DateTime.UtcNow,
-            PostedByUserId = dto.UserId,
+            PostedByUserId = postedById,
             ReferenceType = "Auction",
             ReferenceId = auction.Id
         };

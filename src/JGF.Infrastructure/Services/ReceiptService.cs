@@ -201,6 +201,8 @@ public class ReceiptService : DbServiceBase, IReceiptService
             }
 
             // Multi-line balanced voucher
+            Guid? postedById = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
+                ? dto.UserId : null;
             var voucherNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
             var voucher = new Voucher
             {
@@ -212,7 +214,7 @@ public class ReceiptService : DbServiceBase, IReceiptService
                 Narration = $"Receipt {receipt.ReceiptNumber} for Loan {loan.LoanNumber} ({loan.Customer.FullName})",
                 IsPosted = true,
                 PostedAtUtc = DateTime.UtcNow,
-                PostedByUserId = dto.UserId,
+                PostedByUserId = postedById,
                 ReferenceType = "Receipt",
                 ReferenceId = receipt.Id
             };
@@ -221,7 +223,9 @@ public class ReceiptService : DbServiceBase, IReceiptService
             var headJewelLoan = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1002", ct);
             var headInterest = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4001", ct);
             var headPenal = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4002", ct);
+            var headOtherCharges = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4003", ct);
             var headPostal = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "4004", ct);
+            var headAdjustment = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "5005", ct) ?? headInterest;
 
             int line = 1;
             // Debit side (Total money received in Cash or Bank)
@@ -233,6 +237,19 @@ public class ReceiptService : DbServiceBase, IReceiptService
                 Narration = $"Collection on receipt {receipt.ReceiptNumber}",
                 LineOrder = line++
             });
+
+            // Debit side (Waiver / rounding adjustment so Dr == Cr when AdjustmentAmount > 0)
+            if (dto.AdjustmentAmount > 0 && headAdjustment != null)
+            {
+                voucher.Lines.Add(new VoucherLine
+                {
+                    LedgerHeadId = headAdjustment.Id,
+                    DebitAmount = dto.AdjustmentAmount,
+                    CreditAmount = 0m,
+                    Narration = $"Discount/adjustment on receipt {receipt.ReceiptNumber}: {dto.AdjustmentReason ?? "Waiver"}",
+                    LineOrder = line++
+                });
+            }
 
             // Credit side (Principal reduction)
             if (dto.PrincipalAmount > 0)
@@ -265,10 +282,23 @@ public class ReceiptService : DbServiceBase, IReceiptService
             {
                 voucher.Lines.Add(new VoucherLine
                 {
-                    LedgerHeadId = headPenal!.Id,
+                    LedgerHeadId = (headPenal ?? headInterest)!.Id,
                     DebitAmount = 0m,
                     CreditAmount = dto.PenalInterestAmount,
                     Narration = $"Penal interest income {loan.LoanNumber}",
+                    LineOrder = line++
+                });
+            }
+
+            // Credit side (Other charges)
+            if (dto.OtherCharges > 0 && (headOtherCharges ?? headInterest) != null)
+            {
+                voucher.Lines.Add(new VoucherLine
+                {
+                    LedgerHeadId = (headOtherCharges ?? headInterest)!.Id,
+                    DebitAmount = 0m,
+                    CreditAmount = dto.OtherCharges,
+                    Narration = $"Other charges {loan.LoanNumber}: {dto.OtherChargesDescription ?? "Charges"}",
                     LineOrder = line++
                 });
             }
@@ -278,13 +308,16 @@ public class ReceiptService : DbServiceBase, IReceiptService
             {
                 voucher.Lines.Add(new VoucherLine
                 {
-                    LedgerHeadId = headPostal!.Id,
+                    LedgerHeadId = (headPostal ?? headInterest)!.Id,
                     DebitAmount = 0m,
                     CreditAmount = dto.PostalCharges,
                     Narration = $"Postal charges recovered {loan.LoanNumber}",
                     LineOrder = line++
                 });
             }
+
+            voucher.TotalDebit = voucher.Lines.Sum(l => l.DebitAmount);
+            voucher.TotalCredit = voucher.Lines.Sum(l => l.CreditAmount);
 
             await context.Vouchers.AddAsync(voucher, ct);
             receipt.VoucherId = voucher.Id;

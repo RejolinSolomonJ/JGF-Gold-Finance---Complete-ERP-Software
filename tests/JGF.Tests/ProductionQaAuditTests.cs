@@ -1,0 +1,228 @@
+using System.Text.Json;
+using FluentAssertions;
+using JGF.Application.Accounting;
+using JGF.Application.Loans;
+using JGF.Application.Receipts;
+using JGF.Application.Security;
+using JGF.Application.Services;
+using JGF.Domain.Entities;
+using JGF.Domain.Enums;
+using JGF.Infrastructure.Persistence;
+using JGF.Infrastructure.Services;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace JGF.Tests;
+
+public class ProductionQaAuditTests
+{
+    private static JgfDbContext CreateContext()
+    {
+        var options = new DbContextOptionsBuilder<JgfDbContext>()
+            .UseInMemoryDatabase($"JgfProdQa_{Guid.NewGuid():N}")
+            .Options;
+
+        var ctx = new JgfDbContext(options);
+        ctx.LedgerHeads.AddRange(
+            new LedgerHead { Code = "1001", Name = "Cash on Hand", AccountGroup = LedgerHeadType.Asset, NormalBalance = "Debit", OpeningBalance = 500000m, IsSystemAccount = true },
+            new LedgerHead { Code = "1002", Name = "Jewel Loan Receivable", AccountGroup = LedgerHeadType.Asset, NormalBalance = "Debit", IsSystemAccount = true },
+            new LedgerHead { Code = "2001", Name = "Bank Repledge Loan Payable", AccountGroup = LedgerHeadType.Liability, NormalBalance = "Credit", IsSystemAccount = true },
+            new LedgerHead { Code = "2002", Name = "Auction Surplus Payable", AccountGroup = LedgerHeadType.Liability, NormalBalance = "Credit", IsSystemAccount = true },
+            new LedgerHead { Code = "3001", Name = "Owner Capital", AccountGroup = LedgerHeadType.Capital, NormalBalance = "Credit", OpeningBalance = 500000m, IsSystemAccount = true },
+            new LedgerHead { Code = "4001", Name = "Interest Income", AccountGroup = LedgerHeadType.Income, NormalBalance = "Credit", IsSystemAccount = true },
+            new LedgerHead { Code = "4002", Name = "Penal Interest Income", AccountGroup = LedgerHeadType.Income, NormalBalance = "Credit", IsSystemAccount = true },
+            new LedgerHead { Code = "4003", Name = "Document Charges", AccountGroup = LedgerHeadType.Income, NormalBalance = "Credit" },
+            new LedgerHead { Code = "4004", Name = "Postal Charges Recovered", AccountGroup = LedgerHeadType.Income, NormalBalance = "Credit" },
+            new LedgerHead { Code = "5005", Name = "General Office Expenses", AccountGroup = LedgerHeadType.Expense, NormalBalance = "Debit" }
+        );
+        ctx.SaveChanges();
+        return ctx;
+    }
+
+    [Fact]
+    public async Task AuthService_FailedAndSuccessLogin_ShouldWriteNonNullRecordIdAndValidJsonAuditLog()
+    {
+        using var ctx = CreateContext();
+        var hasher = new BCryptPasswordHasher();
+        var auth = new AuthService(ctx, hasher, NullLogger<AuthService>.Instance);
+
+        var user = await auth.CreateUserAsync("admin@jgf", "Pass@123", "Admin", UserRole.Owner);
+
+        var failUnknown = await auth.LoginAsync("nonexistent@jgf", "bad", "127.0.0.1");
+        failUnknown.Succeeded.Should().BeFalse();
+
+        var ok = await auth.LoginAsync("admin@jgf", "Pass@123", "127.0.0.1");
+        ok.Succeeded.Should().BeTrue();
+
+        var logs = await ctx.AuditLogs.ToListAsync();
+        logs.Should().HaveCount(2);
+        foreach (var log in logs)
+        {
+            log.RecordId.Should().NotBeNull("PostgreSQL AuditLogs.RecordId is NOT NULL");
+            log.UserName!.Length.Should().BeLessOrEqualTo(50);
+            var doc = JsonDocument.Parse(log.NewValues!);
+            doc.RootElement.ValueKind.Should().Be(JsonValueKind.Object);
+        }
+
+        logs.First(l => l.Action == AuditAction.Login).RecordId.Should().Be(user.Id);
+    }
+
+    [Fact]
+    public async Task DeleteLoan_ShouldWriteValidJsonbAuditLogAndRespectUserForeignKey()
+    {
+        using var ctx = CreateContext();
+        var cust = new Customer { Code = "C0001", Name = "Customer 1", Phone = "9486179255" };
+        var sch = new Scheme { Code = "GL", Name = "Gold Loan", InterestRatePerMonth = 1.5m, MaxLtvPercentage = 75m, IsActive = true };
+        var jt = new JewelType { Code = "BG", Name = "Bangle", IsActive = true };
+        ctx.Customers.Add(cust);
+        ctx.Schemes.Add(sch);
+        ctx.JewelTypes.Add(jt);
+        await ctx.SaveChangesAsync();
+
+        var master = new MasterDataService(ctx);
+        var loans = new LoanService(ctx, master, new PermissionService());
+
+        var loan = await loans.IssueNewLoanAsync(new CreateLoanDto(
+            cust.Id, sch.Id, DateOnly.FromDateTime(DateTime.Today), 50000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Bangle", 1, 15m, 0m, 15m, 91.6m, 5500m, 82500m) },
+            "Nominee", "Spouse", null, null, null, Guid.NewGuid(), UserRole.Owner));
+
+        var voucher = await ctx.Vouchers.FirstAsync(v => v.ReferenceId == loan.Id);
+        voucher.PostedByUserId.Should().BeNull("Unpersisted user IDs must not violate FK_Vouchers_Users_PostedByUserId");
+
+        var deleted = await loans.DeleteLoanAsync(new DeleteLoanDto(loan.Id, "Mistake with \"quotes\" & details", Guid.NewGuid(), UserRole.Owner, "admin@jgf"));
+        deleted.Should().BeTrue();
+
+        var audit = await ctx.AuditLogs.FirstAsync(a => a.RecordId == loan.Id && a.Action == AuditAction.Delete);
+        var oldJson = JsonDocument.Parse(audit.OldValues!);
+        var newJson = JsonDocument.Parse(audit.NewValues!);
+        oldJson.RootElement.GetProperty("LoanNumber").GetString().Should().Be(loan.LoanNumber);
+        newJson.RootElement.GetProperty("IsDeleted").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task RenewLoan_ShouldCreateValidVoucherAndLinkReceiptVoucherId()
+    {
+        using var ctx = CreateContext();
+        var cust = new Customer { Code = "C0001", Name = "Customer 1", Phone = "9486179255" };
+        var sch = new Scheme { Code = "GL", Name = "Gold Loan", InterestRatePerMonth = 1.5m, MaxLtvPercentage = 75m, IsActive = true };
+        var jt = new JewelType { Code = "CH", Name = "Chain", IsActive = true };
+        ctx.Customers.Add(cust);
+        ctx.Schemes.Add(sch);
+        ctx.JewelTypes.Add(jt);
+        await ctx.SaveChangesAsync();
+
+        var master = new MasterDataService(ctx);
+        var loans = new LoanService(ctx, master, new PermissionService());
+
+        var oldLoan = await loans.IssueNewLoanAsync(new CreateLoanDto(
+            cust.Id, sch.Id, DateOnly.FromDateTime(DateTime.Today.AddDays(-10)), 40000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Chain", 1, 12m, 0m, 12m, 91.6m, 5500m, 66000m) },
+            "Nominee", "Spouse", null, null, null, Guid.NewGuid(), UserRole.Owner));
+
+        var (closingReceipt, newLoan) = await loans.RenewLoanAsync(new RenewalDto(
+            oldLoan.Id, sch.Id, DateOnly.FromDateTime(DateTime.Today), 600m, null, Guid.NewGuid(), UserRole.Owner));
+
+        closingReceipt.VoucherId.Should().NotBe(Guid.Empty, "PostgreSQL requires Receipt.VoucherId to reference an existing Voucher");
+        var voucher = await ctx.Vouchers.Include(v => v.Lines).FirstOrDefaultAsync(v => v.Id == closingReceipt.VoucherId);
+        voucher.Should().NotBeNull();
+        voucher!.TotalDebit.Should().Be(600m);
+        voucher.TotalCredit.Should().Be(600m);
+        voucher.Lines.Sum(l => l.DebitAmount).Should().Be(voucher.Lines.Sum(l => l.CreditAmount));
+        newLoan.LoanNumber.Should().NotBe(oldLoan.LoanNumber);
+    }
+
+    [Fact]
+    public async Task ReceiptWithAdjustmentAndPartPrincipal_ShouldBalanceVoucherAndPassIntegrityAudit()
+    {
+        using var ctx = CreateContext();
+        var cust = new Customer { Code = "C0001", Name = "Customer 1", Phone = "9486179255" };
+        var sch = new Scheme { Code = "GL", Name = "Gold Loan", InterestRatePerMonth = 1.5m, MaxLtvPercentage = 75m, IsActive = true };
+        var jt = new JewelType { Code = "CH", Name = "Chain", IsActive = true };
+        ctx.Customers.Add(cust);
+        ctx.Schemes.Add(sch);
+        ctx.JewelTypes.Add(jt);
+        await ctx.SaveChangesAsync();
+
+        var perm = new PermissionService();
+        var master = new MasterDataService(ctx);
+        var loans = new LoanService(ctx, master, perm);
+        var receipts = new ReceiptService(ctx, master, perm);
+        var accounting = new AccountingReportService(ctx, master, perm);
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var loan = await loans.IssueNewLoanAsync(new CreateLoanDto(
+            cust.Id, sch.Id, today, 50000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Chain", 1, 15m, 0m, 15m, 91.6m, 5500m, 82500m) },
+            "Nominee", "Spouse", null, null, null, Guid.NewGuid(), UserRole.Owner));
+
+        var receipt = await receipts.ProcessReceiptAsync(new CreateReceiptDto(
+            LoanId: loan.Id,
+            ReceiptDate: today,
+            ReceiptType: ReceiptType.PartPrincipal,
+            PaymentMode: PaymentMode.Cash,
+            PrincipalAmount: 10000m,
+            InterestAmount: 750m,
+            PenalInterestAmount: 0m,
+            PostalCharges: 0m,
+            OtherCharges: 50m,
+            OtherChargesDescription: "Doc Fee",
+            AdjustmentAmount: 25m,
+            AdjustmentReason: "Rounding",
+            ReferenceNumber: null,
+            InterestFromDate: today,
+            InterestToDate: today,
+            DaysCharged: 1,
+            UserId: Guid.NewGuid(),
+            UserRole: UserRole.Owner));
+
+        var voucher = await ctx.Vouchers.Include(v => v.Lines).FirstAsync(v => v.Id == receipt.VoucherId);
+        voucher.Lines.Sum(l => l.DebitAmount).Should().Be(10800m);
+        voucher.Lines.Sum(l => l.CreditAmount).Should().Be(10800m);
+        voucher.TotalDebit.Should().Be(voucher.TotalCredit);
+
+        var audit = await accounting.RunIntegrityAuditAsync(today);
+        audit.HasDiscrepancies.Should().BeFalse();
+        audit.UnbalancedVouchersCount.Should().Be(0);
+        audit.LoanModuleVsLedgerDifference.Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task MasterDataAndDayClose_ShouldHandleSoftDeletedDuplicatesCleanly()
+    {
+        using var ctx = CreateContext();
+        var perm = new PermissionService();
+        var master = new MasterDataService(ctx);
+        var backup = new BackupService(ctx, new AesEncryptionService(), NullLogger<BackupService>.Instance);
+        var accounting = new AccountingReportService(ctx, master, perm);
+        var dayClose = new DayCloseService(ctx, accounting, backup, perm, NullLogger<DayCloseService>.Instance);
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+
+        // Soft-deleted GoldRate should be reactivated instead of crashing IX_GoldRates_Date
+        ctx.GoldRates.Add(new GoldRate { Date = today, RatePerGram = 5000m, Rate22K = 5000m, IsDeleted = true });
+        await ctx.SaveChangesAsync();
+
+        var updatedRate = await master.SetDailyRateAsync(new GoldRate { Date = today, RatePerGram = 5600m, Rate22K = 5600m });
+        updatedRate.IsDeleted.Should().BeFalse();
+        updatedRate.Rate22K.Should().Be(5600m);
+
+        // Duplicate LedgerHead code check
+        var dupHead = () => master.CreateLedgerHeadAsync(new LedgerHead { Code = "1001", Name = "Dup", AccountGroup = LedgerHeadType.Asset, NormalBalance = "Debit" });
+        await dupHead.Should().ThrowAsync<InvalidOperationException>();
+
+        // Soft-deleted DayClose reactivated cleanly & Reopen produces valid JSON audit log
+        ctx.DayCloses.Add(new DayClose { CloseDate = today, Status = DayCloseStatus.Closed, IsDeleted = true });
+        await ctx.SaveChangesAsync();
+
+        var closed = await dayClose.ExecuteDayEndCloseAsync(today, 500000m, "OK", Guid.NewGuid(), UserRole.Owner);
+        closed.IsDeleted.Should().BeFalse();
+        closed.Status.Should().Be(DayCloseStatus.Closed);
+
+        var reopened = await dayClose.ReopenDayAsync(today, "Need \"adjustment\"", Guid.NewGuid(), UserRole.Owner);
+        reopened.Status.Should().Be(DayCloseStatus.Reopened);
+        var dcAudit = await ctx.AuditLogs.FirstAsync(a => a.TableName == "DayCloses");
+        JsonDocument.Parse(dcAudit.NewValues!).RootElement.GetProperty("Action").GetString().Should().Be("DayReopened");
+    }
+}

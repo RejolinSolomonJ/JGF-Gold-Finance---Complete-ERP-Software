@@ -297,10 +297,17 @@ public class AccountingReportService : DbServiceBase, IAccountingReportService
         var cashDiff = Math.Abs(dbSummary.ClosingCash - bsCash);
 
         // 4. Audit Loan Module Outstanding Principal vs Jewel Loan Ledger (1002)
-        var activeLoansPrincipal = await context.Loans
+        var openLoansData = await context.Loans
             .AsNoTracking()
             .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid)
-            .SumAsync(l => l.LoanAmount, ct);
+            .Select(l => new
+            {
+                l.LoanAmount,
+                PrincipalPaid = l.Receipts.Where(r => !r.IsDeleted).Sum(r => (decimal?)r.PrincipalAmount) ?? 0m
+            })
+            .ToListAsync(ct);
+
+        var activeLoansPrincipal = openLoansData.Sum(l => Math.Max(0m, l.LoanAmount - l.PrincipalPaid));
 
         var bsJewelLoan = bs.Assets.FirstOrDefault(a => a.Code == "1002")?.Amount ?? 0m;
         var loanDiff = Math.Abs(activeLoansPrincipal - bsJewelLoan);
@@ -354,6 +361,8 @@ public class AccountingReportService : DbServiceBase, IAccountingReportService
 
             var fy = "2024-25";
             var voucherNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
+            Guid? postedById = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
+                ? dto.UserId : null;
 
             var voucher = new Voucher
             {
@@ -365,7 +374,7 @@ public class AccountingReportService : DbServiceBase, IAccountingReportService
                 Narration = dto.Narration,
                 IsPosted = true,
                 PostedAtUtc = DateTime.UtcNow,
-                PostedByUserId = dto.UserId,
+                PostedByUserId = postedById,
                 ReferenceType = "ManualEntry"
             };
 

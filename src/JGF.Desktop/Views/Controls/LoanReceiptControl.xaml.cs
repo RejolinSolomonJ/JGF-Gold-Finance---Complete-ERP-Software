@@ -560,14 +560,23 @@ public partial class LoanReceiptControl : UserControl
         var userId = _currentUser?.Id ?? Guid.Empty;
         var userRole = _currentUser?.Role ?? UserRole.Owner;
 
+        // Split total entered interest cleanly so PenalInterest is NOT double-counted on overdue loans
+        decimal penalToPass = 0m;
+        decimal regularInterestToPass = interest;
+        if (_calcResult.PenalInterest > 0 && interest >= _calcResult.PenalInterest && CmbReceiptType.SelectedIndex != 1)
+        {
+            penalToPass = _calcResult.PenalInterest;
+            regularInterestToPass = interest - penalToPass;
+        }
+
         var dto = new CreateReceiptDto(
             _loadedLoan.Id,
             receiptDate,
             rType,
             payMode,
             principal,
-            interest,
-            _calcResult.PenalInterest,
+            regularInterestToPass,
+            penalToPass,
             postal,
             0m,
             null,
