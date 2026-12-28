@@ -20,14 +20,22 @@ public partial class AuditLogControl : UserControl
 
     private async Task LoadLogsAsync()
     {
-        var selectedItem = (CmbTable.SelectedItem as ComboBoxItem)?.Content?.ToString();
-        var table = (selectedItem == "All Tables") ? null : selectedItem;
+        try
+        {
+            var selectedItem = (CmbTable.SelectedItem as ComboBoxItem)?.Content?.ToString();
+            var table = (selectedItem == "All Tables") ? null : selectedItem;
 
-        var from = DpFrom.SelectedDate?.ToUniversalTime();
-        var to = DpTo.SelectedDate?.AddDays(1).ToUniversalTime();
+            var from = DpFrom.SelectedDate?.ToUniversalTime();
+            var to = DpTo.SelectedDate?.AddDays(1).ToUniversalTime();
 
-        var logs = await _auditService.QueryAuditLogsAsync(table, null, from, to);
-        GridAudit.ItemsSource = logs;
+            var logs = await _auditService.QueryAuditLogsAsync(table, null, from, to);
+            GridAudit.ItemsSource = logs;
+        }
+        catch (Exception ex)
+        {
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            MessageBox.Show($"Failed to load audit logs:\n\n{detail}", "Audit Log Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async void OnFilterClick(object sender, RoutedEventArgs e)

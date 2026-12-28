@@ -180,14 +180,22 @@ public partial class BackupSettingsControl : UserControl
             return;
         }
 
-        var success = await _backupService.RestoreBackupAsync(TxtRestoreFile.Text, key, "jgf_test_db");
-        if (success)
+        try
         {
-            MessageBox.Show("Restored successfully into test database 'jgf_test_db'!\nLive database remains untouched.", "Test Restore Successful", MessageBoxButton.OK, MessageBoxImage.Information);
+            var success = await _backupService.RestoreBackupAsync(TxtRestoreFile.Text, key, "jgf_test_db");
+            if (success)
+            {
+                MessageBox.Show("Restored successfully into test database 'jgf_test_db'!\nLive database remains untouched.", "Test Restore Successful", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                MessageBox.Show("Test restore failed. Verify the passphrase and ensure 'jgf_test_db' exists on PostgreSQL.", "Restore Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
-        else
+        catch (Exception ex)
         {
-            MessageBox.Show("Test restore failed. Verify the passphrase and ensure 'jgf_test_db' exists on PostgreSQL.", "Restore Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            MessageBox.Show($"Test restore error:\n\n{detail}", "Restore Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -216,14 +224,22 @@ public partial class BackupSettingsControl : UserControl
 
         if (confirm != MessageBoxResult.Yes) return;
 
-        var success = await _backupService.RestoreBackupAsync(TxtRestoreFile.Text, key, "jgf_db");
-        if (success)
+        try
         {
-            MessageBox.Show("Live database restored successfully!\nPlease restart the JGF application to reload all cached data cleanly.", "Live Restore Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+            var success = await _backupService.RestoreBackupAsync(TxtRestoreFile.Text, key, "jgf_db");
+            if (success)
+            {
+                MessageBox.Show("Live database restored successfully!\nPlease restart the JGF application to reload all cached data cleanly.", "Live Restore Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                MessageBox.Show("Live restore failed. Verify your passphrase and PostgreSQL connection, and ensure the test restore works first.", "Restore Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
-        else
+        catch (Exception ex)
         {
-            MessageBox.Show("Live restore failed. Verify your passphrase and PostgreSQL connection, and ensure the test restore works first.", "Restore Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            var detail = ex.InnerException?.Message ?? ex.Message;
+            MessageBox.Show($"Live restore error:\n\n{detail}", "Restore Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 }

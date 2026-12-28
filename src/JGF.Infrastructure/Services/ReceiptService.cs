@@ -373,7 +373,11 @@ public class ReceiptService : DbServiceBase, IReceiptService
 
             gfx.DrawString("JEBA GOLD FINANCE (JGF)", fontCompany, new XSolidBrush(primaryBlue), left + 14, y + 20);
             gfx.DrawString("JEWEL LOAN FINANCE & PLEDGE SERVICES", fontSub, new XSolidBrush(goldColor), left + 14, y + 36);
-            gfx.DrawString("South Thamaraikulam, Kanyakumari | Cell: 8220557680 | Licence No: TN-2020261208108", fontSmall, new XSolidBrush(lightGray), left + 14, y + 49);
+            var hasCustomerPhoto = !string.IsNullOrWhiteSpace(receipt.Loan.Customer.PhotoPath) && File.Exists(receipt.Loan.Customer.PhotoPath);
+            var fontHeaderMeta = hasCustomerPhoto ? new XFont("Arial", 7.2, XFontStyleEx.Regular) : fontSmall;
+            gfx.DrawString("South Thamaraikulam, Kanyakumari | Cell: 8220557680 | Lic: TN-2020261208108", fontHeaderMeta, new XSolidBrush(lightGray), left + 14, y + 49);
+
+            DrawCustomerPhotoBox(gfx, receipt.Loan.Customer.PhotoPath, right - 48, y + 4, 42, 50, borderPen);
 
             y += 68;
 
@@ -405,7 +409,7 @@ public class ReceiptService : DbServiceBase, IReceiptService
             // Particulars Table Header
             gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(0x1E, 0x3A, 0x8A)), left, y, width, 22);
             gfx.DrawString("PARTICULARS", fontSub, XBrushes.White, left + 8, y + 15);
-            var formatRight = new XStringFormat { Alignment = XStringAlignment.Far };
+            var formatRight = new XStringFormat { Alignment = XStringAlignment.Far, LineAlignment = XLineAlignment.BaseLine };
             gfx.DrawString("AMOUNT (Rs)", fontSub, XBrushes.White, right - 8, y + 15, formatRight);
             y += 22;
 
@@ -464,6 +468,29 @@ public class ReceiptService : DbServiceBase, IReceiptService
         return ms.ToArray();
     }
 
+    private static void DrawCustomerPhotoBox(XGraphics gfx, string? photoPath, double x, double y, double maxW, double maxH, XPen borderPen)
+    {
+        if (string.IsNullOrWhiteSpace(photoPath) || !File.Exists(photoPath)) return;
+        try
+        {
+            using var img = XImage.FromFile(photoPath);
+            if (img.PixelWidth <= 0 || img.PixelHeight <= 0) return;
+
+            var scale = Math.Min(maxW / img.PixelWidth, maxH / img.PixelHeight);
+            var w = img.PixelWidth * scale;
+            var h = img.PixelHeight * scale;
+            var dx = x + (maxW - w) / 2.0;
+            var dy = y + (maxH - h) / 2.0;
+
+            gfx.DrawRectangle(borderPen, XBrushes.White, x, y, maxW, maxH);
+            gfx.DrawImage(img, dx, dy, w, h);
+        }
+        catch
+        {
+            // Keep PDF generation resilient if photo file cannot be read
+        }
+    }
+
     public async Task<byte[]> GenerateReleaseSlipPdfAsync(Guid loanId, CancellationToken ct = default)
     {
         await using var scope = await GetContextAsync(ct);
@@ -512,7 +539,11 @@ public class ReceiptService : DbServiceBase, IReceiptService
 
             gfx.DrawString("JEBA GOLD FINANCE (JGF)", fontCompany, new XSolidBrush(primaryBlue), left + 14, y + 20);
             gfx.DrawString("ORNAMENT RELEASE SLIP", fontSub, new XSolidBrush(goldColor), left + 14, y + 36);
-            gfx.DrawString("South Thamaraikulam, Kanyakumari | Cell: 8220557680 | Licence No: TN-2020261208108", fontSmall, new XSolidBrush(lightGray), left + 14, y + 48);
+            var hasCustomerPhoto = !string.IsNullOrWhiteSpace(loan.Customer.PhotoPath) && File.Exists(loan.Customer.PhotoPath);
+            var fontHeaderMeta = hasCustomerPhoto ? new XFont("Arial", 7.2, XFontStyleEx.Regular) : fontSmall;
+            gfx.DrawString("South Thamaraikulam, Kanyakumari | Cell: 8220557680 | Lic: TN-2020261208108", fontHeaderMeta, new XSolidBrush(lightGray), left + 14, y + 48);
+
+            DrawCustomerPhotoBox(gfx, loan.Customer.PhotoPath, right - 48, y + 4, 42, 48, borderPen);
 
             y += 66;
 
@@ -537,7 +568,7 @@ public class ReceiptService : DbServiceBase, IReceiptService
             // Jewel Handover Table Header
             gfx.DrawRectangle(new XSolidBrush(primaryBlue), left, y, width, 22);
             gfx.DrawString("ORNAMENTS HANDED OVER", fontSub, XBrushes.White, left + 8, y + 15);
-            var formatRight = new XStringFormat { Alignment = XStringAlignment.Far };
+            var formatRight = new XStringFormat { Alignment = XStringAlignment.Far, LineAlignment = XLineAlignment.BaseLine };
             gfx.DrawString("NET WT (g)", fontSub, XBrushes.White, right - 8, y + 15, formatRight);
             y += 22;
 
@@ -548,7 +579,7 @@ public class ReceiptService : DbServiceBase, IReceiptService
                 gfx.DrawRectangle(borderPen, left, y, width, 20);
                 string desc = $"{idx++}. {item.JewelType?.Name ?? "Gold"} - {item.Description} (Qty: {item.Quantity})";
                 gfx.DrawString(desc, fontRegular, new XSolidBrush(textDark), left + 8, y + 14);
-                gfx.DrawString($"{item.NetWeight:F3} g  [✓]", fontBold, new XSolidBrush(primaryBlue), right - 8, y + 14, formatRight);
+                gfx.DrawString($"{item.NetWeight:F3} g  [OK]", fontBold, new XSolidBrush(primaryBlue), right - 8, y + 14, formatRight);
                 y += 20;
             }
 

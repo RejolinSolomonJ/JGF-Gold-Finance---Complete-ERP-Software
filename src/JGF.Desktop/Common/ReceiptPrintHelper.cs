@@ -53,7 +53,35 @@ public static class ReceiptPrintHelper
             Padding = new Thickness(12, 10, 12, 10),
             Margin = new Thickness(0, 0, 0, 12)
         };
-        var headerStack = new StackPanel();
+        var headerDock = new DockPanel { LastChildFill = true };
+        if (!string.IsNullOrWhiteSpace(customer.PhotoPath) && File.Exists(customer.PhotoPath))
+        {
+            try
+            {
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(customer.PhotoPath, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+
+                var photoFrame = new Border
+                {
+                    Width = 46,
+                    Height = 54,
+                    BorderBrush = BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Background = Brushes.White,
+                    Margin = new Thickness(8, 0, 0, 0),
+                    Child = new Image { Source = bmp, Stretch = Stretch.Uniform }
+                };
+                DockPanel.SetDock(photoFrame, Dock.Right);
+                headerDock.Children.Add(photoFrame);
+            }
+            catch { }
+        }
+
+        var headerStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         headerStack.Children.Add(new TextBlock
         {
             Text = "JEBA GOLD FINANCE (JGF)",
@@ -79,7 +107,8 @@ public static class ReceiptPrintHelper
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 4, 0, 0)
         });
-        headerBorder.Child = headerStack;
+        headerDock.Children.Add(headerStack);
+        headerBorder.Child = headerDock;
         stack.Children.Add(headerBorder);
 
         // Receipt Title

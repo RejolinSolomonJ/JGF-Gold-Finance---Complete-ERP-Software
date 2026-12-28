@@ -115,6 +115,13 @@ public static class LoanPawnTicketPrintHelper
             DockPanel.SetDock(photoBox, Dock.Right);
             leftHeader.Children.Add(photoBox);
         }
+        var custPhotoBox = CreateJewelPhotoBadge(customer.PhotoPath, 46, 54);
+        if (custPhotoBox != null)
+        {
+            custPhotoBox.Margin = new Thickness(6, 0, 4, 0);
+            DockPanel.SetDock(custPhotoBox, Dock.Right);
+            leftHeader.Children.Add(custPhotoBox);
+        }
 
         var leftHeaderText = new StackPanel();
         leftHeaderText.Children.Add(new TextBlock
@@ -382,6 +389,13 @@ public static class LoanPawnTicketPrintHelper
             slipPhotoBadge.VerticalAlignment = VerticalAlignment.Top;
             rightBrandGrid.Children.Add(slipPhotoBadge);
         }
+        var slipCustPhoto = CreateJewelPhotoBadge(customer.PhotoPath, 38, 42);
+        if (slipCustPhoto != null)
+        {
+            slipCustPhoto.HorizontalAlignment = HorizontalAlignment.Left;
+            slipCustPhoto.VerticalAlignment = VerticalAlignment.Top;
+            rightBrandGrid.Children.Add(slipCustPhoto);
+        }
         rightHeader.Children.Add(rightBrandGrid);
 
         // Title Box: ஈடு வைத்த நகைக்கு ரசீது
@@ -528,6 +542,13 @@ public static class LoanPawnTicketPrintHelper
             deedPhotoBox.Margin = new Thickness(8, 0, 0, 0);
             DockPanel.SetDock(deedPhotoBox, Dock.Right);
             topTitleDock.Children.Add(deedPhotoBox);
+        }
+        var deedCustPhoto = CreateJewelPhotoBadge(customer.PhotoPath, 42, 48);
+        if (deedCustPhoto != null)
+        {
+            deedCustPhoto.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(deedCustPhoto, Dock.Right);
+            topTitleDock.Children.Add(deedCustPhoto);
         }
         var topAmt = new TextBlock { Text = $"கடன் தொகை ரூபாய்  ₹ {loan.LoanAmount:N2} /-", FontWeight = FontWeights.Bold, FontSize = 12, Foreground = InkBlack, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(topAmt, Dock.Right);

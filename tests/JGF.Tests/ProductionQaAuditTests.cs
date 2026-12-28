@@ -258,4 +258,108 @@ public class ProductionQaAuditTests
         });
         await dupAct.Should().ThrowAsync<InvalidOperationException>();
     }
+
+    [Fact]
+    public async Task DeleteLoanAsync_WhenPaymentInProcess_ShouldDeleteLoanAndAllReceiptsAndReconcile()
+    {
+        using var ctx = CreateContext();
+        var perm = new PermissionService();
+        var master = new MasterDataService(ctx);
+        var loans = new LoanService(ctx, master, perm);
+        var receipts = new ReceiptService(ctx, master, perm);
+        var accounting = new AccountingReportService(ctx, master, perm);
+
+        var cust = new Customer { Code = "C0001", Name = "Customer 1", Phone = "9486179255" };
+        var sch = new Scheme { Code = "1P", Name = "1 Paisa Scheme", InterestRatePerMonth = 1.0m, MaxLtvPercentage = 75m, IsActive = true };
+        var jt = new JewelType { Code = "BG", Name = "Bangle", IsActive = true };
+        ctx.Customers.Add(cust);
+        ctx.Schemes.Add(sch);
+        ctx.JewelTypes.Add(jt);
+        await ctx.SaveChangesAsync();
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var ownerId = Guid.NewGuid();
+        var loan = await loans.IssueNewLoanAsync(new CreateLoanDto(
+            cust.Id, sch.Id, today, 50000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Bangle", 1, 15m, 0m, 15m, 91.6m, 5500m, 82500m) },
+            "Nominee", "Spouse", null, null, null, ownerId, UserRole.Owner));
+
+        // Payment in process: 1 Interest receipt + 1 PartPrincipal receipt
+        var r1 = await receipts.ProcessReceiptAsync(new CreateReceiptDto(
+            loan.Id, today, ReceiptType.InterestOnly, PaymentMode.Cash,
+            0m, 500m, 0m, 0m, 0m, null, 0m, null, null, today, today, 1, ownerId, UserRole.Owner));
+
+        var r2 = await receipts.ProcessReceiptAsync(new CreateReceiptDto(
+            loan.Id, today, ReceiptType.PartPrincipal, PaymentMode.Cash,
+            10000m, 0m, 0m, 0m, 0m, null, 0m, null, null, today, today, 1, ownerId, UserRole.Owner));
+
+        var reloaded = await loans.GetLoanByIdAsync(loan.Id);
+        reloaded!.Status.Should().Be(LoanStatus.PartiallyPaid);
+
+        // Owner deletes loan while payments are in process
+        var deleted = await loans.DeleteLoanAsync(new DeleteLoanDto(loan.Id, "Payment in process, entered wrong loan", ownerId, UserRole.Owner, "admin@jgf"));
+        deleted.Should().BeTrue();
+
+        (await loans.GetLoanByIdAsync(loan.Id)).Should().BeNull();
+        (await ctx.Receipts.ToListAsync()).Should().BeEmpty();
+
+        var dayBook = await accounting.GetDayBookAsync(today, today);
+        dayBook.ClosingCash.Should().Be(500000m);
+        var audit = await accounting.RunIntegrityAuditAsync(today);
+        audit.HasDiscrepancies.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GenerateReceiptAndReleasePdf_WithAndWithoutCustomerPhoto_ShouldProduceValidPdfs()
+    {
+        using var ctx = CreateContext();
+        var perm = new PermissionService();
+        var master = new MasterDataService(ctx);
+        var loans = new LoanService(ctx, master, perm);
+        var receipts = new ReceiptService(ctx, master, perm);
+
+        var logoPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "JGF.Desktop", "Assets", "logo.png"));
+        File.Exists(logoPath).Should().BeTrue();
+
+        var cust = new Customer
+        {
+            Code = "C0001",
+            Name = "Perinba Dhas",
+            Phone = "9600563134",
+            AadhaarNumber = "123456789012",
+            PhotoPath = logoPath
+        };
+        var sch = new Scheme { Code = "1P", Name = "1 Paisa Scheme", InterestRatePerMonth = 1.0m, MaxLtvPercentage = 75m, IsActive = true };
+        var jt = new JewelType { Code = "CH", Name = "Gold Chain", IsActive = true };
+        ctx.Customers.Add(cust);
+        ctx.Schemes.Add(sch);
+        ctx.JewelTypes.Add(jt);
+        await ctx.SaveChangesAsync();
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var ownerId = Guid.NewGuid();
+        var loan = await loans.IssueNewLoanAsync(new CreateLoanDto(
+            cust.Id, sch.Id, today, 50000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Gold Chain", 1, 15m, 0m, 15m, 91.6m, 5500m, 82500m) },
+            "Nominee", "Spouse", null, null, null, ownerId, UserRole.Owner));
+
+        var receipt = await receipts.ProcessReceiptAsync(new CreateReceiptDto(
+            loan.Id, today, ReceiptType.Closure, PaymentMode.Cash,
+            50000m, 500m, 0m, 0m, 0m, null, 0m, null, null, today, today, 30, ownerId, UserRole.Owner));
+
+        var receiptPdf = await receipts.GenerateReceiptPdfAsync(receipt.Id);
+        receiptPdf.Length.Should().BeGreaterThan(1000);
+        System.Text.Encoding.ASCII.GetString(receiptPdf, 0, 5).Should().Be("%PDF-");
+
+        var releasePdf = await receipts.GenerateReleaseSlipPdfAsync(loan.Id);
+        releasePdf.Length.Should().BeGreaterThan(1000);
+        System.Text.Encoding.ASCII.GetString(releasePdf, 0, 5).Should().Be("%PDF-");
+
+        // Missing/corrupt photo path must fall back gracefully without throwing
+        cust.PhotoPath = @"C:\nonexistent\missing_photo.jpg";
+        await ctx.SaveChangesAsync();
+
+        var receiptFallback = await receipts.GenerateReceiptPdfAsync(receipt.Id);
+        receiptFallback.Length.Should().BeGreaterThan(1000);
+    }
 }

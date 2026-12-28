@@ -583,8 +583,8 @@ public class LoanService : DbServiceBase, ILoanService
         }
 
         var activeReceipts = loan.Receipts.Where(r => !r.IsDeleted).ToList();
-        var activeReceiptIds = activeReceipts.Select(r => (Guid?)r.Id).ToList();
-        var activeReceiptVoucherIds = activeReceipts.Where(r => r.VoucherId != Guid.Empty).Select(r => r.VoucherId).ToList();
+        var activeReceiptIds = activeReceipts.Select(r => r.Id).ToList();
+        var activeReceiptVoucherIds = activeReceipts.Where(r => r.VoucherId != Guid.Empty).Select(r => r.VoucherId).Distinct().ToList();
 
         var reason = string.IsNullOrWhiteSpace(dto.Reason) ? "Entered by mistake" : dto.Reason.Trim();
         var utcNow = DateTime.UtcNow;
@@ -596,13 +596,41 @@ public class LoanService : DbServiceBase, ILoanService
             await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
 
             // Cancel and soft-delete disbursement, top-up, and receipt vouchers linked to this loan
-            var vouchers = await context.Vouchers
+            var loanVouchers = await context.Vouchers
                 .Include(v => v.Lines)
-                .Where(v => !v.IsDeleted && (
-                    ((v.ReferenceType == "Loan" || v.ReferenceType == "LoanTopUp") && v.ReferenceId == loan.Id) ||
-                    (v.ReferenceType == "Receipt" && activeReceiptIds.Contains(v.ReferenceId)) ||
-                    activeReceiptVoucherIds.Contains(v.Id)))
+                .Where(v => !v.IsDeleted &&
+                            (v.ReferenceType == "Loan" || v.ReferenceType == "LoanTopUp") &&
+                            v.ReferenceId == loan.Id)
                 .ToListAsync(ct);
+
+            var vouchersById = loanVouchers.ToDictionary(v => v.Id);
+
+            if (activeReceiptIds.Count > 0 || activeReceiptVoucherIds.Count > 0)
+            {
+                var receiptVouchersByRef = activeReceiptIds.Count > 0
+                    ? await context.Vouchers
+                        .Include(v => v.Lines)
+                        .Where(v => !v.IsDeleted &&
+                                    v.ReferenceType == "Receipt" &&
+                                    v.ReferenceId != null &&
+                                    activeReceiptIds.Contains(v.ReferenceId.Value))
+                        .ToListAsync(ct)
+                    : new List<Voucher>();
+
+                foreach (var rv in receiptVouchersByRef) vouchersById[rv.Id] = rv;
+
+                if (activeReceiptVoucherIds.Count > 0)
+                {
+                    var receiptVouchersById = await context.Vouchers
+                        .Include(v => v.Lines)
+                        .Where(v => !v.IsDeleted && activeReceiptVoucherIds.Contains(v.Id))
+                        .ToListAsync(ct);
+
+                    foreach (var rv in receiptVouchersById) vouchersById[rv.Id] = rv;
+                }
+            }
+
+            var vouchers = vouchersById.Values.ToList();
 
             foreach (var voucher in vouchers)
             {
@@ -625,6 +653,7 @@ public class LoanService : DbServiceBase, ILoanService
             MarkSoftDeleted(loan.Notices, utcNow);
             MarkSoftDeleted(loan.LedgerEntries, utcNow);
             MarkSoftDeleted(loan.Items, utcNow);
+            loan.ClosingReceiptId = null;
             MarkSoftDeleted(loan, utcNow);
 
             var rawAuditUser = string.IsNullOrWhiteSpace(dto.UserName) ? dto.UserId.ToString() : dto.UserName.Trim();

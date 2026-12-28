@@ -653,7 +653,8 @@ public partial class LoanDirectoryControl : UserControl
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to delete loan {LoanNumber}.", item.LoanNumber);
-            MessageBox.Show($"Cannot delete loan: {ex.Message}", "Delete Blocked", MessageBoxButton.OK, MessageBoxImage.Error);
+            var detail = ex.InnerException != null ? $"{ex.Message}\n\nDetails: {ex.InnerException.Message}" : ex.Message;
+            MessageBox.Show($"Cannot delete loan: {detail}", "Delete Blocked", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
