@@ -261,12 +261,18 @@ public class BankRepledgeService : DbServiceBase, IBankRepledgeService
 
             if (rzSeries == null)
             {
+                var carryOverRz = await context.NumberSerieses
+                    .IgnoreQueryFilters()
+                    .Where(s => s.Prefix == "RZ")
+                    .Select(s => (int?)s.LastNumber)
+                    .MaxAsync(ct) ?? 0;
+
                 rzSeries = new NumberSeries
                 {
                     SeriesType = NumberSeriesType.ReceiptNumber,
                     Prefix = "RZ",
                     FinancialYear = fy,
-                    LastNumber = 0,
+                    LastNumber = carryOverRz,
                     PadLength = 5,
                     Separator = "/"
                 };
@@ -277,16 +283,15 @@ public class BankRepledgeService : DbServiceBase, IBankRepledgeService
             var rzPrefix = $"RZ/{fy}/";
             var existingRz = await context.Set<BankPayment>()
                 .IgnoreQueryFilters()
-                .Where(p => p.RzReceiptNumber.StartsWith(rzPrefix))
+                .Where(p => p.RzReceiptNumber.StartsWith("RZ/"))
                 .Select(p => p.RzReceiptNumber)
                 .ToListAsync(ct);
             var existingRzSet = new HashSet<string>(existingRz, StringComparer.OrdinalIgnoreCase);
             int maxRzSuffix = 0;
             foreach (var r in existingRz)
             {
-                if (r.Length > rzPrefix.Length &&
-                    int.TryParse(r.AsSpan(rzPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) &&
-                    parsed > maxRzSuffix)
+                var parsed = FinancialYearHelper.ExtractTrailingSequence(r, "RZ", "/");
+                if (parsed > maxRzSuffix)
                 {
                     maxRzSuffix = parsed;
                 }

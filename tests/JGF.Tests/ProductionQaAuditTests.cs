@@ -402,6 +402,8 @@ public class ProductionQaAuditTests
             NumberSeriesType.VoucherNumber
         });
         activeSeries.First(s => s.SeriesType == NumberSeriesType.CustomerCode).LastNumber.Should().Be(42);
+        activeSeries.First(s => s.SeriesType == NumberSeriesType.LoanNumber).LastNumber.Should().Be(7);
+        activeSeries.First(s => s.SeriesType == NumberSeriesType.ReceiptNumber).LastNumber.Should().Be(15);
 
         var perm = new PermissionService();
         var master = new MasterDataService(ctx);
@@ -420,11 +422,50 @@ public class ProductionQaAuditTests
             cust.Id, sch.Id, today, 50000m,
             new List<CreateLoanItemDto> { new(jt.Id, "Chain", 1, 15m, 0m, 15m, 91.6m, 5500m, 82500m) },
             "Nominee", "Spouse", null, null, null, ownerId, UserRole.Owner));
-        loan.LoanNumber.Should().Be("GL/2026-2027/0001");
+        loan.LoanNumber.Should().Be("GL/2026-2027/0008");
 
         var rec = await receipts.ProcessReceiptAsync(new CreateReceiptDto(
             loan.Id, today, ReceiptType.InterestOnly, PaymentMode.Cash,
             0m, 500m, 0m, 0m, 0m, null, 0m, null, null, today, today, 30, ownerId, UserRole.Owner));
-        rec.ReceiptNumber.Should().Be("R/2026-2027/00001");
+        rec.ReceiptNumber.Should().Be("R/2026-2027/00016");
+    }
+
+    [Fact]
+    public async Task DbInitializer_WhenExisting2026SeriesRestartedAt0002After0005_ShouldContinueFrom0006()
+    {
+        var options = new DbContextOptionsBuilder<JgfDbContext>()
+            .UseInMemoryDatabase($"JgfContinueSeq_{Guid.NewGuid():N}")
+            .Options;
+        using var ctx = new JgfDbContext(options);
+
+        await JGF.Infrastructure.Persistence.Seed.DbInitializer.SeedAsync(ctx);
+        var sch = await ctx.Schemes.FirstAsync();
+        var jt = await ctx.JewelTypes.FirstAsync();
+        var cust = new Customer { Code = "C0001", Name = "Cust 1", Phone = "9486179255", NomineeName = "Nom", AadhaarNumber = "123456789012" };
+        ctx.Customers.Add(cust);
+
+        // Simulate client DB that had GL/2024-25/0005 and then 2026-2027 restarted at 0001, 0002
+        var today = new DateOnly(2026, 12, 29);
+        ctx.Loans.AddRange(
+            new Loan { LoanNumber = "GL/2024-25/0005", CustomerId = cust.Id, SchemeId = sch.Id, PledgeDate = today, MaturityDate = today.AddMonths(12), LoanAmount = 50000m },
+            new Loan { LoanNumber = "GL/2026-2027/0001", CustomerId = cust.Id, SchemeId = sch.Id, PledgeDate = today, MaturityDate = today.AddMonths(12), LoanAmount = 50000m },
+            new Loan { LoanNumber = "GL/2026-2027/0002", CustomerId = cust.Id, SchemeId = sch.Id, PledgeDate = today, MaturityDate = today.AddMonths(12), LoanAmount = 50000m }
+        );
+        var series2026 = await ctx.NumberSerieses.FirstAsync(s => s.SeriesType == NumberSeriesType.LoanNumber && s.FinancialYear == "2026-2027");
+        series2026.LastNumber = 2;
+        await ctx.SaveChangesAsync();
+
+        // Re-running startup SeedAsync should align LastNumber to 5 so the next loan continues at 0006
+        await JGF.Infrastructure.Persistence.Seed.DbInitializer.SeedAsync(ctx);
+
+        var perm = new PermissionService();
+        var master = new MasterDataService(ctx);
+        var loans = new LoanService(ctx, master, perm);
+        var nextLoan = await loans.IssueNewLoanAsync(new CreateLoanDto(
+            cust.Id, sch.Id, today, 50000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Chain", 1, 15m, 0m, 15m, 91.6m, 5500m, 82500m) },
+            "Nom", "Spouse", null, null, null, Guid.NewGuid(), UserRole.Owner));
+
+        nextLoan.LoanNumber.Should().Be("GL/2026-2027/0006");
     }
 }

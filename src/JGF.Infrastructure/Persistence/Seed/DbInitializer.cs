@@ -91,18 +91,43 @@ public static class DbInitializer
             legacy.IsActive = false;
         }
 
-        int maxCustomerSeq = await context.NumberSerieses
+        var allSeries = await context.NumberSerieses
             .IgnoreQueryFilters()
-            .Where(n => n.SeriesType == NumberSeriesType.CustomerCode)
-            .Select(n => (int?)n.LastNumber)
-            .MaxAsync() ?? 0;
-
-        var existingCurrentSeries = await context.NumberSerieses
-            .IgnoreQueryFilters()
-            .Where(n => n.FinancialYear == currentFy && n.SchemeId == null)
             .ToListAsync();
 
-        void EnsureSeries(NumberSeriesType type, string prefix, int defaultLastNo, int padLength, string separator)
+        // Compute continuous sequence floor from prior NumberSeries AND existing documents so numbering never resets to 1 on FY change
+        int MaxDocSeq(IEnumerable<string> docNumbers, string prefix, string separator)
+        {
+            int max = 0;
+            foreach (var doc in docNumbers)
+            {
+                var seq = FinancialYearHelper.ExtractTrailingSequence(doc, prefix, separator);
+                if (seq > max) max = seq;
+            }
+            return max;
+        }
+
+        int MaxSeriesLast(NumberSeriesType type) => allSeries
+            .Where(n => n.SeriesType == type)
+            .Select(n => n.LastNumber)
+            .DefaultIfEmpty(0)
+            .Max();
+
+        var existingCustomerCodes = await context.Customers.IgnoreQueryFilters().Select(c => c.Code).ToListAsync();
+        var existingLoanNumbers = await context.Loans.IgnoreQueryFilters().Select(l => l.LoanNumber).ToListAsync();
+        var existingReceiptNumbers = await context.Receipts.IgnoreQueryFilters().Select(r => r.ReceiptNumber).ToListAsync();
+        var existingVoucherNumbers = await context.Vouchers.IgnoreQueryFilters().Select(v => v.VoucherNumber).ToListAsync();
+
+        int maxCustomerSeq = Math.Max(MaxSeriesLast(NumberSeriesType.CustomerCode), MaxDocSeq(existingCustomerCodes, "C", ""));
+        int maxLoanSeq = Math.Max(MaxSeriesLast(NumberSeriesType.LoanNumber), MaxDocSeq(existingLoanNumbers, "GL", "/"));
+        int maxReceiptSeq = Math.Max(MaxSeriesLast(NumberSeriesType.ReceiptNumber), MaxDocSeq(existingReceiptNumbers, "R", "/"));
+        int maxVoucherSeq = Math.Max(MaxSeriesLast(NumberSeriesType.VoucherNumber), MaxDocSeq(existingVoucherNumbers, "V", "/"));
+
+        var existingCurrentSeries = allSeries
+            .Where(n => n.FinancialYear == currentFy && n.SchemeId == null)
+            .ToList();
+
+        void EnsureSeries(NumberSeriesType type, string prefix, int continuousLastNo, int padLength, string separator)
         {
             var match = existingCurrentSeries.FirstOrDefault(n => n.SeriesType == type && n.Prefix == prefix);
             if (match == null)
@@ -112,24 +137,29 @@ public static class DbInitializer
                     SeriesType = type,
                     Prefix = prefix,
                     FinancialYear = currentFy,
-                    LastNumber = defaultLastNo,
+                    LastNumber = continuousLastNo,
                     PadLength = padLength,
                     Separator = separator,
                     IsActive = true
                 });
             }
-            else if (match.IsDeleted || !match.IsActive)
+            else
             {
-                match.IsDeleted = false;
-                match.DeletedAtUtc = null;
-                match.IsActive = true;
+                if (match.LastNumber < continuousLastNo)
+                    match.LastNumber = continuousLastNo;
+                if (match.IsDeleted || !match.IsActive)
+                {
+                    match.IsDeleted = false;
+                    match.DeletedAtUtc = null;
+                    match.IsActive = true;
+                }
             }
         }
 
         EnsureSeries(NumberSeriesType.CustomerCode, "C", maxCustomerSeq, 4, "");
-        EnsureSeries(NumberSeriesType.LoanNumber, "GL", 0, 4, "/");
-        EnsureSeries(NumberSeriesType.ReceiptNumber, "R", 0, 5, "/");
-        EnsureSeries(NumberSeriesType.VoucherNumber, "V", 0, 5, "/");
+        EnsureSeries(NumberSeriesType.LoanNumber, "GL", maxLoanSeq, 4, "/");
+        EnsureSeries(NumberSeriesType.ReceiptNumber, "R", maxReceiptSeq, 5, "/");
+        EnsureSeries(NumberSeriesType.VoucherNumber, "V", maxVoucherSeq, 5, "/");
 
         if (!await context.SchemaVersions.AnyAsync())
         {

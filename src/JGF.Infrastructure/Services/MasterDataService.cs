@@ -416,6 +416,12 @@ public class MasterDataService :
 
         if (series == null)
         {
+            var carryOverLast = await context.NumberSerieses
+                .IgnoreQueryFilters()
+                .Where(n => n.SeriesType == type)
+                .Select(n => (int?)n.LastNumber)
+                .MaxAsync(ct) ?? 0;
+
             series = new NumberSeries
             {
                 SeriesType = type,
@@ -428,38 +434,42 @@ public class MasterDataService :
                     NumberSeriesType.VoucherNumber => "V",
                     _ => "GL"
                 },
-                LastNumber = 0,
+                LastNumber = carryOverLast,
                 PadLength = type == NumberSeriesType.LoanNumber || type == NumberSeriesType.CustomerCode ? 4 : 5,
                 Separator = type == NumberSeriesType.CustomerCode ? "" : "/"
             };
             await context.NumberSerieses.AddAsync(series, ct);
         }
 
+        var prefixStart = string.IsNullOrEmpty(series.Separator)
+            ? series.Prefix
+            : $"{series.Prefix}{series.Separator}";
         var prefixPattern = string.IsNullOrEmpty(series.Separator)
             ? series.Prefix
             : $"{series.Prefix}{series.Separator}{series.FinancialYear}{series.Separator}";
 
-        // Check existing DB numbers (including soft-deleted rows because unique indexes span all rows)
+        // Check existing DB numbers across all financial years for this prefix (including soft-deleted rows)
+        // so sequence numbers continue smoothly across FY transitions without resetting or colliding.
         List<string> existingNumbers = type switch
         {
             NumberSeriesType.LoanNumber => await context.Loans
                 .IgnoreQueryFilters()
-                .Where(l => l.LoanNumber.StartsWith(prefixPattern))
+                .Where(l => l.LoanNumber.StartsWith(prefixStart))
                 .Select(l => l.LoanNumber)
                 .ToListAsync(ct),
             NumberSeriesType.ReceiptNumber => await context.Receipts
                 .IgnoreQueryFilters()
-                .Where(r => r.ReceiptNumber.StartsWith(prefixPattern))
+                .Where(r => r.ReceiptNumber.StartsWith(prefixStart))
                 .Select(r => r.ReceiptNumber)
                 .ToListAsync(ct),
             NumberSeriesType.VoucherNumber => await context.Vouchers
                 .IgnoreQueryFilters()
-                .Where(v => v.VoucherNumber.StartsWith(prefixPattern))
+                .Where(v => v.VoucherNumber.StartsWith(prefixStart))
                 .Select(v => v.VoucherNumber)
                 .ToListAsync(ct),
             NumberSeriesType.CustomerCode => await context.Customers
                 .IgnoreQueryFilters()
-                .Where(c => c.Code.StartsWith(prefixPattern))
+                .Where(c => c.Code.StartsWith(prefixStart))
                 .Select(c => c.Code)
                 .ToListAsync(ct),
             _ => new List<string>()
@@ -469,9 +479,8 @@ public class MasterDataService :
         var existingSet = new HashSet<string>(existingNumbers, StringComparer.OrdinalIgnoreCase);
         foreach (var num in existingNumbers)
         {
-            if (num.Length > prefixPattern.Length &&
-                int.TryParse(num.AsSpan(prefixPattern.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) &&
-                parsed > maxExistingSuffix)
+            var parsed = FinancialYearHelper.ExtractTrailingSequence(num, series.Prefix, series.Separator);
+            if (parsed > maxExistingSuffix)
             {
                 maxExistingSuffix = parsed;
             }
