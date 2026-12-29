@@ -15,7 +15,7 @@
         <Border Grid.Row="1" Background="#F0F0F0" Padding="8" Margin="0,0,0,10">
             <StackPanel Orientation="Horizontal">
                 <TextBlock Text="Enter GL Loan Number:" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                <TextBox x:Name="TxtLoanNo" Width="220" VerticalContentAlignment="Center" Text="S1/24-25/0001"/>
+                <TextBox x:Name="TxtLoanNo" Width="220" VerticalContentAlignment="Center" Text=""/>
                 <Button Content="Show History" Margin="8,0,0,0" Background="#B8860B" FontWeight="Bold" Width="120" Click="OnLoadHistoryClick"/>
             </StackPanel>
         </Border>

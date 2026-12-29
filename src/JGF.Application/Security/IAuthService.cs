@@ -12,7 +12,7 @@ public record CompanyProfileDto(
     string Phone,
     string? LogoPath,
     string? GstNumber,
-    string FinancialYear = "2024-25"
+    string? FinancialYear = null
 );
 
 public interface IAuthService

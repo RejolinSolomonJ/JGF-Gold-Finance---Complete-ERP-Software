@@ -144,7 +144,7 @@ public class BankRepledgeTests
 
         var (payment, rzNumber) = await repledgeService.ProcessBankPaymentAsync(payDto);
 
-        rzNumber.Should().StartWith("RZ/24-25/");
+        rzNumber.Should().StartWith("RZ/2024-2025/");
         payment.TotalAmount.Should().Be(50425m);
 
         // Verify jewels are now returned to shop locker

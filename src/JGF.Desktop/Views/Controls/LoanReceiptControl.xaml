@@ -28,7 +28,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="Find Loan (GL Number / Customer Mobile):" Style="{StaticResource FieldLabelStyle}" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                                <TextBox x:Name="TxtSearchQuery" Width="260" Height="34" VerticalContentAlignment="Center" Text="GL/2024-25/0001" KeyDown="OnSearchKeyDown" TabIndex="0"/>
+                                <TextBox x:Name="TxtSearchQuery" Width="260" Height="34" VerticalContentAlignment="Center" Text="" KeyDown="OnSearchKeyDown" TabIndex="0"/>
                                 <Button Content="🔍 Load Loan" Margin="10,0,0,0" Width="130" Height="34" Style="{StaticResource PrimaryButtonStyle}" Click="OnSearchLoanClick" TabIndex="1"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">

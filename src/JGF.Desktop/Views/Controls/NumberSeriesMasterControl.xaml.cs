@@ -19,7 +19,11 @@ public partial class NumberSeriesMasterControl : UserControl
     private async Task LoadAsync()
     {
         var list = await _seriesService.GetAllSeriesAsync();
-        GridSeries.ItemsSource = list;
+        GridSeries.ItemsSource = list
+            .Where(s => s.IsActive)
+            .OrderBy(s => s.SeriesType)
+            .ThenBy(s => s.Prefix)
+            .ToList();
     }
 
     private async void OnSaveClick(object sender, RoutedEventArgs e)

@@ -2,6 +2,7 @@ using System.Text;
 using JGF.Application.Receipts;
 using JGF.Application.Security;
 using JGF.Application.Services;
+using JGF.Domain.Common;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using JGF.Infrastructure.Persistence;
@@ -118,10 +119,10 @@ public class ReceiptService : DbServiceBase, IReceiptService
             var isRelational = context.Database.IsRelational();
             await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
 
-            var fy = "2024-25";
+            var fy = FinancialYearHelper.GetFinancialYear(dto.ReceiptDate);
             var rNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.ReceiptNumber, fy, null, ct);
 
-            var totalAmount = dto.PrincipalAmount + dto.InterestAmount + dto.PenalInterestAmount 
+            var totalAmount = dto.PrincipalAmount + dto.InterestAmount + dto.PenalInterestAmount
                             + dto.PostalCharges + dto.OtherCharges - dto.AdjustmentAmount;
 
             var receipt = new Receipt

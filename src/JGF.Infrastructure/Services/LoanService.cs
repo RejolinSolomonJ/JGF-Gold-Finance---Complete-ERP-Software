@@ -2,6 +2,7 @@ using JGF.Application.Loans;
 using JGF.Application.Receipts;
 using JGF.Application.Security;
 using JGF.Application.Services;
+using JGF.Domain.Common;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using JGF.Infrastructure.Persistence;
@@ -119,7 +120,7 @@ public class LoanService : DbServiceBase, ILoanService
             await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
 
             // 1. Issue unique gapless loan number
-            var fy = "2024-25"; // Active financial year
+            var fy = FinancialYearHelper.GetFinancialYear(dto.PledgeDate);
             var loanNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.LoanNumber, fy, scheme.Id, ct);
 
             // Default packet number if empty
@@ -303,7 +304,7 @@ public class LoanService : DbServiceBase, ILoanService
             await context.LoanLedgerEntries.AddAsync(ledgerEntry, ct);
 
             // Voucher
-            var fy = "2024-25";
+            var fy = FinancialYearHelper.CurrentFinancialYear;
             var headJewelLoan = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1002", ct);
             var headCash = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1001", ct);
 
@@ -375,7 +376,7 @@ public class LoanService : DbServiceBase, ILoanService
             await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
 
             // 1. Create renewal voucher (required by Receipt.VoucherId FK) and renewal closure receipt
-            var fy = "2024-25";
+            var fy = FinancialYearHelper.GetFinancialYear(dto.RenewalDate);
             var rNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.ReceiptNumber, fy, null, ct);
             var vNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
             Guid? renewalPostedById = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))

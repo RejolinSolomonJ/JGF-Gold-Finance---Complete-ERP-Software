@@ -1,4 +1,5 @@
 using JGF.Application.Services;
+using JGF.Domain.Common;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using JGF.Infrastructure.Persistence;
@@ -62,7 +63,7 @@ public class MasterDataService :
     {
         if (string.IsNullOrWhiteSpace(customer.Code))
         {
-            customer.Code = await GetNextNumberAsync(NumberSeriesType.CustomerCode, "2024-25", null, ct);
+            customer.Code = await GetNextNumberAsync(NumberSeriesType.CustomerCode, FinancialYearHelper.CurrentFinancialYear, null, ct);
         }
 
         await using var scope = await GetContextAsync(ct);

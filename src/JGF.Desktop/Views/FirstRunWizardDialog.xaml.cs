@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Windows;
 using JGF.Application.Security;
 using JGF.Desktop.Common;
+using JGF.Domain.Common;
 using Npgsql;
 
 namespace JGF.Desktop.Views;
@@ -178,7 +179,7 @@ public partial class FirstRunWizardDialog : Window
             TxtPhone.Text.Trim(),
             null,
             TxtGstNo.Text.Trim(),
-            "2024-25"
+            FinancialYearHelper.CurrentFinancialYear
         );
 
         try

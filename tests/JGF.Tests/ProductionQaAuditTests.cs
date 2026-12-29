@@ -362,4 +362,69 @@ public class ProductionQaAuditTests
         var receiptFallback = await receipts.GenerateReceiptPdfAsync(receipt.Id);
         receiptFallback.Length.Should().BeGreaterThan(1000);
     }
+
+    [Fact]
+    public async Task FinancialYearHelper_And_DbInitializer_ShouldUseFourDigitFormatAndUpgradeLegacySeries()
+    {
+        JGF.Domain.Common.FinancialYearHelper.GetFinancialYear(new DateOnly(2026, 12, 29)).Should().Be("2026-2027");
+        JGF.Domain.Common.FinancialYearHelper.GetFinancialYear(new DateOnly(2027, 3, 31)).Should().Be("2026-2027");
+        JGF.Domain.Common.FinancialYearHelper.GetFinancialYear(new DateOnly(2027, 4, 1)).Should().Be("2027-2028");
+
+        var options = new DbContextOptionsBuilder<JgfDbContext>()
+            .UseInMemoryDatabase($"JgfFyUpgrade_{Guid.NewGuid():N}")
+            .Options;
+        using var ctx = new JgfDbContext(options);
+
+        // Simulate existing client database seeded on an older build with 2024-25 series
+        ctx.NumberSerieses.AddRange(
+            new NumberSeries { SeriesType = NumberSeriesType.CustomerCode, Prefix = "C", FinancialYear = "2024-25", LastNumber = 42, PadLength = 4, Separator = "", IsActive = true },
+            new NumberSeries { SeriesType = NumberSeriesType.LoanNumber, Prefix = "GL", FinancialYear = "2024-25", LastNumber = 7, PadLength = 4, Separator = "/", IsActive = true },
+            new NumberSeries { SeriesType = NumberSeriesType.ReceiptNumber, Prefix = "R", FinancialYear = "2024-25", LastNumber = 15, PadLength = 5, Separator = "/", IsActive = true },
+            new NumberSeries { SeriesType = NumberSeriesType.VoucherNumber, Prefix = "V", FinancialYear = "2024-25", LastNumber = 22, PadLength = 5, Separator = "/", IsActive = true }
+        );
+        ctx.Settings.Add(new Setting { Key = "Company.Name", Value = "Jeba Gold Finance" });
+        ctx.Settings.Add(new Setting { Key = "Company.FinancialYear", Value = "2024-25" });
+        await ctx.SaveChangesAsync();
+
+        await JGF.Infrastructure.Persistence.Seed.DbInitializer.SeedAsync(ctx);
+
+        var expectedFy = JGF.Domain.Common.FinancialYearHelper.CurrentFinancialYear;
+        var fySetting = await ctx.Settings.FirstAsync(s => s.Key == "Company.FinancialYear");
+        fySetting.Value.Should().Be(expectedFy);
+
+        var activeSeries = await ctx.NumberSerieses.Where(n => n.IsActive).ToListAsync();
+        activeSeries.Should().OnlyContain(s => s.FinancialYear == expectedFy);
+        activeSeries.Select(s => s.SeriesType).Should().Contain(new[]
+        {
+            NumberSeriesType.CustomerCode,
+            NumberSeriesType.LoanNumber,
+            NumberSeriesType.ReceiptNumber,
+            NumberSeriesType.VoucherNumber
+        });
+        activeSeries.First(s => s.SeriesType == NumberSeriesType.CustomerCode).LastNumber.Should().Be(42);
+
+        var perm = new PermissionService();
+        var master = new MasterDataService(ctx);
+        var loans = new LoanService(ctx, master, perm);
+        var receipts = new ReceiptService(ctx, master, perm);
+
+        var sch = await ctx.Schemes.FirstAsync();
+        var jt = await ctx.JewelTypes.FirstAsync();
+        var cust = new Customer { Name = "Customer 43", Phone = "9486179255", NomineeName = "Nominee", AadhaarNumber = "123456789012" };
+        await master.CreateCustomerAsync(cust);
+        cust.Code.Should().Be("C0043");
+
+        var today = new DateOnly(2026, 12, 29);
+        var ownerId = Guid.NewGuid();
+        var loan = await loans.IssueNewLoanAsync(new CreateLoanDto(
+            cust.Id, sch.Id, today, 50000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Chain", 1, 15m, 0m, 15m, 91.6m, 5500m, 82500m) },
+            "Nominee", "Spouse", null, null, null, ownerId, UserRole.Owner));
+        loan.LoanNumber.Should().Be("GL/2026-2027/0001");
+
+        var rec = await receipts.ProcessReceiptAsync(new CreateReceiptDto(
+            loan.Id, today, ReceiptType.InterestOnly, PaymentMode.Cash,
+            0m, 500m, 0m, 0m, 0m, null, 0m, null, null, today, today, 30, ownerId, UserRole.Owner));
+        rec.ReceiptNumber.Should().Be("R/2026-2027/00001");
+    }
 }

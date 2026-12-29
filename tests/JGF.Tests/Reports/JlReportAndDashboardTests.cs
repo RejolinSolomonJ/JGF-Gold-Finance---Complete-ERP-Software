@@ -43,11 +43,12 @@ public class JlReportAndDashboardTests
         );
 
         // Number Series
+        var fy = JGF.Domain.Common.FinancialYearHelper.CurrentFinancialYear;
         context.NumberSerieses.AddRange(
-            new NumberSeries { SeriesType = NumberSeriesType.CustomerCode, Prefix = "C", FinancialYear = "2024-25", LastNumber = 100, PadLength = 4, Separator = "" },
-            new NumberSeries { SeriesType = NumberSeriesType.LoanNumber, Prefix = "GL", FinancialYear = "2024-25", LastNumber = 100, PadLength = 5, Separator = "/" },
-            new NumberSeries { SeriesType = NumberSeriesType.ReceiptNumber, Prefix = "R", FinancialYear = "2024-25", LastNumber = 100, PadLength = 5, Separator = "/" },
-            new NumberSeries { SeriesType = NumberSeriesType.VoucherNumber, Prefix = "V", FinancialYear = "2024-25", LastNumber = 100, PadLength = 5, Separator = "/" }
+            new NumberSeries { SeriesType = NumberSeriesType.CustomerCode, Prefix = "C", FinancialYear = fy, LastNumber = 100, PadLength = 4, Separator = "" },
+            new NumberSeries { SeriesType = NumberSeriesType.LoanNumber, Prefix = "GL", FinancialYear = fy, LastNumber = 100, PadLength = 5, Separator = "/" },
+            new NumberSeries { SeriesType = NumberSeriesType.ReceiptNumber, Prefix = "R", FinancialYear = fy, LastNumber = 100, PadLength = 5, Separator = "/" },
+            new NumberSeries { SeriesType = NumberSeriesType.VoucherNumber, Prefix = "V", FinancialYear = fy, LastNumber = 100, PadLength = 5, Separator = "/" }
         );
 
         context.SaveChanges();

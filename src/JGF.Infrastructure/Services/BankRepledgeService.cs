@@ -1,6 +1,7 @@
 using JGF.Application.Repledge;
 using JGF.Application.Security;
 using JGF.Application.Services;
+using JGF.Domain.Common;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using JGF.Infrastructure.Persistence;
@@ -173,7 +174,7 @@ public class BankRepledgeService : DbServiceBase, IBankRepledgeService
             }
 
             // Double-entry Voucher
-            var fy = "2024-25";
+            var fy = FinancialYearHelper.GetFinancialYear(dto.PledgeDate);
             var headCash = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1001", ct);
             var headBankLoan = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "2001", ct);
 
@@ -254,7 +255,7 @@ public class BankRepledgeService : DbServiceBase, IBankRepledgeService
             var isRelational = context.Database.IsRelational();
             await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
 
-            var fy = "24-25";
+            var fy = FinancialYearHelper.GetFinancialYear(dto.PaymentDate);
             var rzSeries = await context.NumberSerieses
                 .FirstOrDefaultAsync(s => s.Prefix == "RZ" && s.FinancialYear == fy, ct);
 

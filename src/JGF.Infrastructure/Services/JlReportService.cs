@@ -2,6 +2,7 @@ using JGF.Application.Loans;
 using JGF.Application.Reports;
 using JGF.Application.Security;
 using JGF.Application.Services;
+using JGF.Domain.Common;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using JGF.Infrastructure.Persistence;
@@ -683,7 +684,7 @@ public class JlReportService : DbServiceBase, IJlReportService
         {
             using var tx = context.Database.IsRelational() ? await context.Database.BeginTransactionAsync(ct) : null;
 
-            var fy = "2024-25";
+            var fy = FinancialYearHelper.GetFinancialYear(dto.ChargeDate);
             var voucherNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
             Guid? postedById = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
                 ? dto.UserId : null;

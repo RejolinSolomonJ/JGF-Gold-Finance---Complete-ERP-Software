@@ -1,3 +1,4 @@
+using JGF.Domain.Common;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -79,18 +80,56 @@ public static class DbInitializer
             await context.JewelTypes.AddRangeAsync(types);
         }
 
-        if (!await context.NumberSerieses.AnyAsync())
-        {
-            var fy = "2024-25";
-            var seriesList = new List<NumberSeries>
-            {
-                new() { SeriesType = NumberSeriesType.CustomerCode, Prefix = "C", FinancialYear = fy, LastNumber = 0, PadLength = 4, Separator = "" },
-                new() { SeriesType = NumberSeriesType.ReceiptNumber, Prefix = "R", FinancialYear = fy, LastNumber = 0, PadLength = 5, Separator = "/" },
-                new() { SeriesType = NumberSeriesType.VoucherNumber, Prefix = "V", FinancialYear = fy, LastNumber = 0, PadLength = 5, Separator = "/" }
-            };
+        var currentFy = FinancialYearHelper.CurrentFinancialYear;
 
-            await context.NumberSerieses.AddRangeAsync(seriesList);
+        // Upgrade legacy short-year (e.g. "2024-25") series and ensure active YYYY-YYYY (e.g. "2026-2027") series exist
+        var legacySeries = await context.NumberSerieses
+            .Where(n => n.IsActive && n.FinancialYear.Length < 9)
+            .ToListAsync();
+        foreach (var legacy in legacySeries)
+        {
+            legacy.IsActive = false;
         }
+
+        int maxCustomerSeq = await context.NumberSerieses
+            .IgnoreQueryFilters()
+            .Where(n => n.SeriesType == NumberSeriesType.CustomerCode)
+            .Select(n => (int?)n.LastNumber)
+            .MaxAsync() ?? 0;
+
+        var existingCurrentSeries = await context.NumberSerieses
+            .IgnoreQueryFilters()
+            .Where(n => n.FinancialYear == currentFy && n.SchemeId == null)
+            .ToListAsync();
+
+        void EnsureSeries(NumberSeriesType type, string prefix, int defaultLastNo, int padLength, string separator)
+        {
+            var match = existingCurrentSeries.FirstOrDefault(n => n.SeriesType == type && n.Prefix == prefix);
+            if (match == null)
+            {
+                context.NumberSerieses.Add(new NumberSeries
+                {
+                    SeriesType = type,
+                    Prefix = prefix,
+                    FinancialYear = currentFy,
+                    LastNumber = defaultLastNo,
+                    PadLength = padLength,
+                    Separator = separator,
+                    IsActive = true
+                });
+            }
+            else if (match.IsDeleted || !match.IsActive)
+            {
+                match.IsDeleted = false;
+                match.DeletedAtUtc = null;
+                match.IsActive = true;
+            }
+        }
+
+        EnsureSeries(NumberSeriesType.CustomerCode, "C", maxCustomerSeq, 4, "");
+        EnsureSeries(NumberSeriesType.LoanNumber, "GL", 0, 4, "/");
+        EnsureSeries(NumberSeriesType.ReceiptNumber, "R", 0, 5, "/");
+        EnsureSeries(NumberSeriesType.VoucherNumber, "V", 0, 5, "/");
 
         if (!await context.SchemaVersions.AnyAsync())
         {
@@ -123,9 +162,17 @@ public static class DbInitializer
                 new() { Key = "Company.RegNo", Value = "TN-2020261208108", Description = "Pawnbroker License Number" },
                 new() { Key = "Company.GstNo", Value = "", Description = "GSTIN" },
                 new() { Key = "Company.LogoPath", Value = "Assets/logo.png", Description = "Company Logo File Path" },
-                new() { Key = "Company.FinancialYear", Value = "2024-25", Description = "Current Financial Year" }
+                new() { Key = "Company.FinancialYear", Value = currentFy, Description = "Current Financial Year" }
             };
             await context.Settings.AddRangeAsync(companySettings);
+        }
+        else
+        {
+            var fySetting = await context.Settings.FirstOrDefaultAsync(s => s.Key == "Company.FinancialYear");
+            if (fySetting != null && fySetting.Value != currentFy && fySetting.Value.Length < 9)
+            {
+                fySetting.Value = currentFy;
+            }
         }
 
         if (!await context.Schemes.AnyAsync())

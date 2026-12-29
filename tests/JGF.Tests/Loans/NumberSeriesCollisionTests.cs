@@ -1,5 +1,6 @@
 using FluentAssertions;
 using JGF.Application.Loans;
+using JGF.Domain.Common;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using JGF.Infrastructure.Persistence;
@@ -41,14 +42,15 @@ public class NumberSeriesCollisionTests
         context.JewelTypes.Add(jewelType);
 
         // Seed existing loans (including a soft-deleted one and stale scheme-specific series with LastNumber = 0)
+        var fy = FinancialYearHelper.CurrentFinancialYear;
         context.Loans.AddRange(
-            new Loan { LoanNumber = "GL/2024-25/0001", CustomerId = customer.Id, SchemeId = scheme1.Id, PledgeDate = DateOnly.FromDateTime(DateTime.Today), MaturityDate = DateOnly.FromDateTime(DateTime.Today.AddMonths(12)), LoanAmount = 10000m, IsDeleted = true },
-            new Loan { LoanNumber = "GL/2024-25/0007", CustomerId = customer.Id, SchemeId = scheme1.Id, PledgeDate = DateOnly.FromDateTime(DateTime.Today), MaturityDate = DateOnly.FromDateTime(DateTime.Today.AddMonths(12)), LoanAmount = 50000m }
+            new Loan { LoanNumber = $"GL/{fy}/0001", CustomerId = customer.Id, SchemeId = scheme1.Id, PledgeDate = DateOnly.FromDateTime(DateTime.Today), MaturityDate = DateOnly.FromDateTime(DateTime.Today.AddMonths(12)), LoanAmount = 10000m, IsDeleted = true },
+            new Loan { LoanNumber = $"GL/{fy}/0007", CustomerId = customer.Id, SchemeId = scheme1.Id, PledgeDate = DateOnly.FromDateTime(DateTime.Today), MaturityDate = DateOnly.FromDateTime(DateTime.Today.AddMonths(12)), LoanAmount = 50000m }
         );
         context.NumberSerieses.Add(new NumberSeries
         {
             SeriesType = NumberSeriesType.LoanNumber,
-            FinancialYear = "2024-25",
+            FinancialYear = fy,
             SchemeId = scheme2.Id,
             Prefix = "GL",
             LastNumber = 0,
@@ -74,7 +76,7 @@ public class NumberSeriesCollisionTests
             UserId: Guid.NewGuid(),
             UserRole: UserRole.Owner));
 
-        issued.LoanNumber.Should().Be("GL/2024-25/0008");
+        issued.LoanNumber.Should().Be($"GL/{fy}/0008");
     }
 
     [Fact]
@@ -89,10 +91,11 @@ public class NumberSeriesCollisionTests
 
         var masterService = new MasterDataService(context);
 
-        var n1 = await masterService.GetNextNumberAsync(NumberSeriesType.LoanNumber, "2024-25", scheme1.Id);
-        var n2 = await masterService.GetNextNumberAsync(NumberSeriesType.LoanNumber, "2024-25", scheme2.Id);
+        var fy = FinancialYearHelper.CurrentFinancialYear;
+        var n1 = await masterService.GetNextNumberAsync(NumberSeriesType.LoanNumber, fy, scheme1.Id);
+        var n2 = await masterService.GetNextNumberAsync(NumberSeriesType.LoanNumber, fy, scheme2.Id);
 
-        n1.Should().Be("GL/2024-25/0001");
-        n2.Should().Be("GL/2024-25/0002");
+        n1.Should().Be($"GL/{fy}/0001");
+        n2.Should().Be($"GL/{fy}/0002");
     }
 }

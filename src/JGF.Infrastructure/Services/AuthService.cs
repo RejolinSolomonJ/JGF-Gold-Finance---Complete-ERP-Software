@@ -1,5 +1,6 @@
 using JGF.Application.Security;
 using JGF.Application.Services;
+using JGF.Domain.Common;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using JGF.Infrastructure.Persistence;
@@ -123,7 +124,7 @@ public class AuthService : DbServiceBase, IAuthService
             ("Company.Phone", company.Phone, "Phone"),
             ("Company.GstNo", company.GstNumber ?? "", "GST Number"),
             ("Company.LogoPath", company.LogoPath ?? "", "Logo File Path"),
-            ("Company.FinancialYear", company.FinancialYear, "Active Financial Year")
+            ("Company.FinancialYear", string.IsNullOrWhiteSpace(company.FinancialYear) ? FinancialYearHelper.CurrentFinancialYear : company.FinancialYear, "Active Financial Year")
         };
 
         foreach (var item in settingsMap)

@@ -1,6 +1,7 @@
 using JGF.Application.Accounting;
 using JGF.Application.Security;
 using JGF.Application.Services;
+using JGF.Domain.Common;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using JGF.Infrastructure.Persistence;
@@ -359,7 +360,7 @@ public class AccountingReportService : DbServiceBase, IAccountingReportService
             var isRelational = context.Database.IsRelational();
             await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
 
-            var fy = "2024-25";
+            var fy = FinancialYearHelper.GetFinancialYear(dto.VoucherDate);
             var voucherNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
             Guid? postedById = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
                 ? dto.UserId : null;

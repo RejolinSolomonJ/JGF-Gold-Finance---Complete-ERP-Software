@@ -3,6 +3,7 @@ using JGF.Application.Loans;
 using JGF.Application.Notices;
 using JGF.Application.Security;
 using JGF.Application.Services;
+using JGF.Domain.Common;
 using JGF.Domain.Entities;
 using JGF.Domain.Enums;
 using JGF.Infrastructure.Persistence;
@@ -441,7 +442,7 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
         // Auction expenses: dto.AuctionExpenses -> 5005 (or offset)
         // Surplus: 2002 (Auction Surplus Payable - Liability)
         // Shortfall: 5006 (Auction Loss / Bad Debt Expense)
-        var fy = "2024-25";
+        var fy = FinancialYearHelper.GetFinancialYear(dto.AuctionDate);
         var voucherNumber = await _numberSeries.GetNextNumberAsync(NumberSeriesType.VoucherNumber, fy, null, ct);
 
         var headCash = await context.LedgerHeads.FirstOrDefaultAsync(l => l.Code == "1001", ct)
