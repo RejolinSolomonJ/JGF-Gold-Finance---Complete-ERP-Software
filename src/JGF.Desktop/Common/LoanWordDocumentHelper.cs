@@ -485,6 +485,48 @@ public static class LoanWordDocumentHelper
                     hp.AddFirst(drawingRun);
             }
 
+            // Place ONLY a larger Jewel Photo in Page 1 bottom (Customer's Copy), aligned parallel right under the cutting line
+            var bottomSlipHeader = body.Elements(W + "p")
+                .FirstOrDefault(p => string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Trim() == "JEBA GOLD FINANCE"
+                                  && !pageTopHeaderParagraphs.Contains(p));
+            if (bottomSlipHeader != null)
+            {
+                const long slipMaxW = 1750000; // ~1.91" wider jewel showcase in Customer's Copy
+                const long slipMaxH = 880000;  // ~0.96" max height so it stays between cutting line and Cell no.
+                long slipCx = slipMaxW;
+                long slipCy = slipMaxH;
+                try
+                {
+                    using var msSlip = new MemoryStream(imgBytes);
+                    var decSlip = BitmapDecoder.Create(msSlip, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                    if (decSlip.Frames.Count > 0)
+                    {
+                        var f = decSlip.Frames[0];
+                        if (f.PixelWidth > 0 && f.PixelHeight > 0)
+                        {
+                            var scale = Math.Min((double)slipMaxW / f.PixelWidth, (double)slipMaxH / f.PixelHeight);
+                            slipCx = Math.Max(182880, (long)Math.Round(f.PixelWidth * scale));
+                            slipCy = Math.Max(182880, (long)Math.Round(f.PixelHeight * scale));
+                        }
+                    }
+                }
+                catch { }
+
+                var slipRun = CreateFloatingRightCornerImageRun(
+                    relId,
+                    docPrId++,
+                    slipCx,
+                    slipCy,
+                    horizontalPosOffsetEmu: null,
+                    verticalPosOffsetEmu: -45000,
+                    imageLabel: "JewelPhotoCustomerSlip");
+                var pPr = bottomSlipHeader.Element(W + "pPr");
+                if (pPr != null)
+                    pPr.AddAfterSelf(slipRun);
+                else
+                    bottomSlipHeader.AddFirst(slipRun);
+            }
+
             return cx;
         }
         catch (Exception ex)
@@ -597,13 +639,9 @@ public static class LoanWordDocumentHelper
                 .Distinct()
                 .ToList();
 
-            var bottomSlipHeader = body.Elements(W + "p")
-                .FirstOrDefault(p => string.Concat(p.Descendants(W + "t").Select(t => t.Value)).Trim() == "JEBA GOLD FINANCE"
-                                  && !pageTopHeaders.Contains(p));
-
             int docPrId = 9020;
 
-            // Place customer photo beside Jewel photo on Page 1 & Page 2 top headers
+            // Place customer photo beside Jewel photo on Page 1 & Page 2 top headers (Office / Deed copies only)
             long? topXOffset = jewelActualWidthEmu > 0
                 ? Math.Max(4200000L, printableWidthEmu - jewelActualWidthEmu - 55000L - cx)
                 : null;
@@ -614,15 +652,6 @@ public static class LoanWordDocumentHelper
                 var pPr = hp.Element(W + "pPr");
                 if (pPr != null) pPr.AddAfterSelf(run);
                 else hp.AddFirst(run);
-            }
-
-            // Place customer photo cleanly in top-right of Customer's Copy slip on Page 1 (above Cell number)
-            if (bottomSlipHeader != null)
-            {
-                var slipRun = CreateFloatingRightCornerImageRun(relId, docPrId++, cx, cy, horizontalPosOffsetEmu: null, verticalPosOffsetEmu: -15000, imageLabel: "CustomerPhotoSlip");
-                var pPr = bottomSlipHeader.Element(W + "pPr");
-                if (pPr != null) pPr.AddAfterSelf(slipRun);
-                else bottomSlipHeader.AddFirst(slipRun);
             }
         }
         catch (Exception ex)
