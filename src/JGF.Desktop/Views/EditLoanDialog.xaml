@@ -1,0 +1,225 @@
+<Window x:Class="JGF.Desktop.Views.EditLoanDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Edit Loan Details &amp; Recalculate Slab Interest"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Height="700" Width="940" MinHeight="600" MinWidth="820"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResizeWithGrip"
+        Background="#F8FAFC">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/> <!-- Header Banner -->
+            <RowDefinition Height="Auto"/> <!-- Loan Details Card -->
+            <RowDefinition Height="Auto"/> <!-- Live Interest Recalculation Preview -->
+            <RowDefinition Height="*"/>    <!-- Collateral Jewels Grid -->
+            <RowDefinition Height="Auto"/> <!-- Footer Totals & Buttons -->
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header -->
+        <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,10">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Left">
+                    <TextBlock Text="✏️ EDIT LOAN DETAILS (கடன் விவரம் திருத்தம்)" FontWeight="Bold" FontSize="15" Foreground="#1E3A8A"/>
+                    <TextBlock x:Name="TxtLoanIdentity" Text="GL Number: - | Customer: -" FontSize="12" FontWeight="SemiBold" Foreground="#475569" Margin="0,2,0,0"/>
+                </StackPanel>
+                <Border DockPanel.Dock="Right" Background="#FEF3C7" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="6" Padding="10,6" VerticalAlignment="Center">
+                    <TextBlock Text="Changing Loan Slab or Loan Date recalculates interest from the Loan Date"
+                               FontSize="11" FontWeight="SemiBold" Foreground="#92400E"/>
+                </Border>
+            </DockPanel>
+        </Border>
+
+        <!-- Row 1: Editable Loan Fields -->
+        <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.5*"/>
+                    <ColumnDefinition Width="1.1*"/>
+                    <ColumnDefinition Width="1.1*"/>
+                    <ColumnDefinition Width="1.0*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Loan Slab / Scheme -->
+                <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,10,8">
+                    <TextBlock Text="Loan Slab / Scheme (*):" FontSize="11" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,3"/>
+                    <ComboBox x:Name="CmbScheme" Height="34" DisplayMemberPath="Name" SelectionChanged="OnSchemeOrDateChanged"/>
+                </StackPanel>
+
+                <!-- Loan Date / Pledge Date -->
+                <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,10,8">
+                    <TextBlock Text="Loan Date (Pledge Date) (*):" FontSize="11" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,3"/>
+                    <DatePicker x:Name="DpPledgeDate" Height="34" SelectedDateChanged="OnSchemeOrDateChanged"/>
+                </StackPanel>
+
+                <!-- Loan Amount -->
+                <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,10,8">
+                    <TextBlock Text="Loan Amount (₹) (*):" FontSize="11" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,3"/>
+                    <TextBox x:Name="TxtLoanAmount" Height="34" VerticalContentAlignment="Center" HorizontalContentAlignment="Right" Padding="8,0" TextChanged="OnAmountTextChanged"/>
+                </StackPanel>
+
+                <!-- Packet Number -->
+                <StackPanel Grid.Row="0" Grid.Column="3" Margin="0,0,0,8">
+                    <TextBlock Text="Locker Packet / Barcode:" FontSize="11" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,3"/>
+                    <TextBox x:Name="TxtPacketNumber" Height="34" VerticalContentAlignment="Center" Padding="8,0"/>
+                </StackPanel>
+
+                <!-- Nominee Name -->
+                <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,10,0">
+                    <TextBlock Text="Nominee Name (*):" FontSize="11" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,3"/>
+                    <TextBox x:Name="TxtNomineeName" Height="34" VerticalContentAlignment="Center" Padding="8,0"/>
+                </StackPanel>
+
+                <!-- Nominee Relationship -->
+                <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,10,0">
+                    <TextBlock Text="Relationship:" FontSize="11" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,3"/>
+                    <TextBox x:Name="TxtNomineeRel" Height="34" VerticalContentAlignment="Center" Padding="8,0"/>
+                </StackPanel>
+
+                <!-- Jewel Photo Path -->
+                <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,10,0">
+                    <TextBlock Text="Jewel Scale Photo:" FontSize="11" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,3"/>
+                    <DockPanel>
+                        <Button Content="📁 Browse" DockPanel.Dock="Right" Width="76" Height="34" Margin="4,0,0,0" Style="{StaticResource SecondaryButtonStyle}" Click="OnBrowsePhotoClick"/>
+                        <TextBox x:Name="TxtJewelPhotoPath" Height="34" VerticalContentAlignment="Center" IsReadOnly="True" Background="#F1F5F9" Padding="8,0"/>
+                    </DockPanel>
+                </StackPanel>
+
+                <!-- Notes / Reason -->
+                <StackPanel Grid.Row="1" Grid.Column="3" Margin="0,0,0,0">
+                    <TextBlock Text="Notes / Remarks:" FontSize="11" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,3"/>
+                    <TextBox x:Name="TxtNotes" Height="34" VerticalContentAlignment="Center" Padding="8,0"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 2: Live Recalculated Interest Card -->
+        <Border Grid.Row="2" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                    <TextBlock Text="EFFECTIVE SLAB RATE" FontSize="10" FontWeight="Bold" Foreground="#1E40AF"/>
+                    <TextBlock x:Name="TxtPreviewRate" Text="0.00% / mo" FontSize="14" FontWeight="Bold" Foreground="#1E3A8A"/>
+                    <TextBlock x:Name="TxtPreviewMaturity" Text="Maturity: -" FontSize="11" Foreground="#475569"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                    <TextBlock Text="INTEREST FROM LOAN DATE" FontSize="10" FontWeight="Bold" Foreground="#1E40AF"/>
+                    <TextBlock x:Name="TxtPreviewGrossInterest" Text="₹ 0.00" FontSize="14" FontWeight="Bold" Foreground="#B45309"/>
+                    <TextBlock x:Name="TxtPreviewPeriod" Text="From Pledge Date to Today" FontSize="11" Foreground="#475569"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Margin="0,0,8,0">
+                    <TextBlock Text="NET INTEREST DUE TODAY" FontSize="10" FontWeight="Bold" Foreground="#1E40AF"/>
+                    <TextBlock x:Name="TxtPreviewNetInterest" Text="₹ 0.00" FontSize="14" FontWeight="Bold" Foreground="#DC2626"/>
+                    <TextBlock x:Name="TxtPreviewPriorPaid" Text="Already Paid: ₹ 0.00" FontSize="11" Foreground="#475569"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="3">
+                    <TextBlock Text="PAY TO CLOSE TODAY" FontSize="10" FontWeight="Bold" Foreground="#15803D"/>
+                    <TextBlock x:Name="TxtPreviewPayToClose" Text="₹ 0.00" FontSize="15" FontWeight="Bold" Foreground="#166534"/>
+                    <TextBlock x:Name="TxtPreviewRemainingPrincipal" Text="Remaining Principal: ₹ 0.00" FontSize="11" Foreground="#475569"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 3: Collateral Jewels Section -->
+        <Border Grid.Row="3" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Quick Add Ornament Bar -->
+                <Border Grid.Row="0" Background="#F8FAFC" Padding="10,8" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2*"/>
+                            <ColumnDefinition Width="60"/>
+                            <ColumnDefinition Width="85"/>
+                            <ColumnDefinition Width="85"/>
+                            <ColumnDefinition Width="75"/>
+                            <ColumnDefinition Width="95"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                            <TextBlock Text="Add Jewel Description:" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
+                            <ComboBox x:Name="CmbOrnamentType" Height="30" IsEditable="True"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="0,0,6,0">
+                            <TextBlock Text="Qty:" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
+                            <TextBox x:Name="TxtItemQty" Text="1" Height="30" VerticalContentAlignment="Center" HorizontalContentAlignment="Right"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Margin="0,0,6,0">
+                            <TextBlock Text="Gross (g):" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
+                            <TextBox x:Name="TxtItemGross" Text="" Height="30" VerticalContentAlignment="Center" HorizontalContentAlignment="Right"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="3" Margin="0,0,6,0">
+                            <TextBlock Text="Deduct (g):" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
+                            <TextBox x:Name="TxtItemDeduct" Text="0.000" Height="30" VerticalContentAlignment="Center" HorizontalContentAlignment="Right"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="4" Margin="0,0,6,0">
+                            <TextBlock Text="Purity %:" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
+                            <TextBox x:Name="TxtItemPurity" Text="91.60" Height="30" VerticalContentAlignment="Center" HorizontalContentAlignment="Right"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="5" Margin="0,0,6,0">
+                            <TextBlock Text="Rate/g (₹):" FontSize="10" FontWeight="SemiBold" Foreground="#475569"/>
+                            <TextBox x:Name="TxtItemRate" Text="5500.00" Height="30" VerticalContentAlignment="Center" HorizontalContentAlignment="Right"/>
+                        </StackPanel>
+                        <Button Grid.Column="6" Content="+ Add Jewel" Height="30" Padding="12,0" VerticalAlignment="Bottom"
+                                Style="{StaticResource PrimaryButtonStyle}" Click="OnAddOrnamentClick"/>
+                    </Grid>
+                </Border>
+
+                <!-- Editable Items Grid -->
+                <DataGrid x:Name="GridItems" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
+                          RowHeight="32" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E2E8F0"
+                          BorderThickness="0" Background="White">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Jewel Description" Binding="{Binding Description, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                        <DataGridTextColumn Header="Qty" Binding="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" Width="55"/>
+                        <DataGridTextColumn Header="Gross (g)" Binding="{Binding GrossWeight, StringFormat={}{0:F3}, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
+                        <DataGridTextColumn Header="Deduct (g)" Binding="{Binding DeductionWeight, StringFormat={}{0:F3}, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
+                        <DataGridTextColumn Header="Net (g)" Binding="{Binding NetWeight, StringFormat={}{0:F3}, Mode=OneWay}" IsReadOnly="True" Width="85" FontWeight="Bold"/>
+                        <DataGridTextColumn Header="Purity %" Binding="{Binding PurityPercent, StringFormat={}{0:F2}, UpdateSourceTrigger=PropertyChanged}" Width="75"/>
+                        <DataGridTextColumn Header="Rate/g (₹)" Binding="{Binding RatePerGram, StringFormat={}{0:N2}, UpdateSourceTrigger=PropertyChanged}" Width="95"/>
+                        <DataGridTextColumn Header="Appraised (₹)" Binding="{Binding AppraisedValue, StringFormat={}{0:N2}, Mode=OneWay}" IsReadOnly="True" Width="110" FontWeight="Bold"/>
+                        <DataGridTemplateColumn Header="Remove" Width="70">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Button Content="✕" Width="32" Height="24" Style="{StaticResource DangerButtonStyle}" Click="OnRemoveItemClick"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Grid>
+        </Border>
+
+        <!-- Row 4: Footer -->
+        <Border Grid.Row="4" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,10,0,0">
+            <DockPanel LastChildFill="True">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtTotalsSummary" Text="Total Net Wt: 0.000 g | Market Value: ₹ 0.00 | Max LTV: ₹ 0.00"
+                               FontSize="12" FontWeight="Bold" Foreground="#1E3A8A"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                    <Button Content="Cancel" Width="95" Height="36" Margin="0,0,10,0" Style="{StaticResource SecondaryButtonStyle}" Click="OnCancelClick"/>
+                    <Button x:Name="BtnSave" Content="💾 Save Loan Changes" Width="180" Height="36" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveClick"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

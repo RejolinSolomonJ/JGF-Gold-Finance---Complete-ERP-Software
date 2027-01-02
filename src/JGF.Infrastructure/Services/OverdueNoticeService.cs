@@ -62,6 +62,7 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
             .Include(l => l.Customer)
             .Include(l => l.Scheme).ThenInclude(s => s.Slabs)
             .Include(l => l.Items)
+            .Include(l => l.Receipts)
             .Include(l => l.Notices)
             .Where(l => l.Status == LoanStatus.Active || l.Status == LoanStatus.PartiallyPaid)
             .AsSplitQuery()
@@ -74,6 +75,7 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
             var refDate = loan.LastInterestPaidDate ?? loan.PledgeDate;
             var elapsedDays = today.DayNumber - loan.PledgeDate.DayNumber;
             var elapsedMonths = (int)Math.Floor(elapsedDays / 30.0);
+            var interestPaid = loan.Receipts.Where(r => !r.IsDeleted).Sum(r => r.InterestAmount + r.PenalInterestAmount);
 
             var calc = loan.Scheme != null
                 ? _calculator.CalculateInterest(
@@ -94,6 +96,7 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
                     7,
                     30,
                     roundUpToNextMonth: false);
+            calc = StandardInterestCalculator.AdjustForPriorPaidInterest(calc, loan.LastInterestPaidDate, interestPaid);
 
             // Re-value gold at current daily market rate
             var currentGoldVal = loan.NetWeight * currentRate22K;
@@ -218,21 +221,25 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
         var loan = await context.Loans
             .AsNoTracking()
             .Include(l => l.Customer)
-            .Include(l => l.Scheme)
+            .Include(l => l.Scheme).ThenInclude(s => s.Slabs)
             .Include(l => l.Items).ThenInclude(i => i.JewelType)
+            .Include(l => l.Receipts)
             .FirstOrDefaultAsync(l => l.Id == loanId, ct)
             ?? throw new ArgumentException("Loan not found.");
 
-        var calc = _calculator.CalculateInterest(
-            loan.LoanAmount,
-            loan.Scheme?.InterestRatePerMonth ?? 1.50m,
-            loan.Scheme?.PenalInterestRatePerMonth ?? 0.50m,
-            loan.PledgeDate,
-            noticeDate,
-            loan.LastInterestPaidDate,
-            loan.Scheme?.MaxTenureMonths ?? 12,
-            loan.Scheme?.GraceDaysAfterExpiry ?? 7
-        );
+        var interestPaid = loan.Receipts.Where(r => !r.IsDeleted).Sum(r => r.InterestAmount + r.PenalInterestAmount);
+        var calc = loan.Scheme != null
+            ? _calculator.CalculateInterest(loan.Scheme, loan.LoanAmount, loan.PledgeDate, noticeDate, loan.LastInterestPaidDate)
+            : _calculator.CalculateInterest(
+                loan.LoanAmount,
+                1.50m,
+                0.50m,
+                loan.PledgeDate,
+                noticeDate,
+                loan.LastInterestPaidDate,
+                12,
+                7);
+        calc = StandardInterestCalculator.AdjustForPriorPaidInterest(calc, loan.LastInterestPaidDate, interestPaid);
 
         var sb = new StringBuilder();
         if (inTamil)
@@ -370,7 +377,8 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
 
         var loan = await context.Loans
             .Include(l => l.Customer)
-            .Include(l => l.Scheme)
+            .Include(l => l.Scheme).ThenInclude(s => s.Slabs)
+            .Include(l => l.Receipts)
             .Include(l => l.Auctions)
             .FirstOrDefaultAsync(l => l.Id == dto.LoanId, ct)
             ?? throw new ArgumentException("Loan not found.");
@@ -385,16 +393,19 @@ public class OverdueNoticeService : DbServiceBase, IOverdueNoticeService
             await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
 
         // Calculate total outstanding on auction date
-        var calc = _calculator.CalculateInterest(
-            loan.LoanAmount,
-            loan.Scheme?.InterestRatePerMonth ?? 1.50m,
-            loan.Scheme?.PenalInterestRatePerMonth ?? 0.50m,
-            loan.PledgeDate,
-            dto.AuctionDate,
-            loan.LastInterestPaidDate,
-            loan.Scheme?.MaxTenureMonths ?? 12,
-            loan.Scheme?.GraceDaysAfterExpiry ?? 7
-        );
+        var interestPaidAuction = loan.Receipts.Where(r => !r.IsDeleted).Sum(r => r.InterestAmount + r.PenalInterestAmount);
+        var calc = loan.Scheme != null
+            ? _calculator.CalculateInterest(loan.Scheme, loan.LoanAmount, loan.PledgeDate, dto.AuctionDate, loan.LastInterestPaidDate)
+            : _calculator.CalculateInterest(
+                loan.LoanAmount,
+                1.50m,
+                0.50m,
+                loan.PledgeDate,
+                dto.AuctionDate,
+                loan.LastInterestPaidDate,
+                12,
+                7);
+        calc = StandardInterestCalculator.AdjustForPriorPaidInterest(calc, loan.LastInterestPaidDate, interestPaidAuction);
 
         var totalDues = loan.LoanAmount + calc.TotalInterest + dto.AuctionExpenses;
         decimal surplus = 0m;

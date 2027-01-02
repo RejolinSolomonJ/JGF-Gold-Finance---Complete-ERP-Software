@@ -468,4 +468,129 @@ public class ProductionQaAuditTests
 
         nextLoan.LoanNumber.Should().Be("GL/2026-2027/0006");
     }
+
+    [Fact]
+    public async Task UpdateLoanAsync_WhenSlabOrPledgeDateChanged_ShouldRecalculateFromLoanDateAndReconcile()
+    {
+        using var ctx = CreateContext();
+        var perm = new PermissionService();
+        var master = new MasterDataService(ctx);
+        var loans = new LoanService(ctx, master, perm);
+        var accounting = new AccountingReportService(ctx, master, perm);
+        var calc = new StandardInterestCalculator();
+
+        var cust = new Customer { Code = "C0001", Name = "Cust 1", Phone = "9486179255", NomineeName = "Old Nominee", AadhaarNumber = "123456789012" };
+        var sch1 = new Scheme { Code = "S1", Name = "1% Slab", InterestRatePerMonth = 1.0m, MaxLtvPercentage = 75m, TenureMonths = 12, GraceDaysAfterExpiry = 7, MinimumInterestDays = 7, IsActive = true };
+        var sch2 = new Scheme { Code = "S2", Name = "2% Slab", InterestRatePerMonth = 2.0m, MaxLtvPercentage = 75m, TenureMonths = 12, GraceDaysAfterExpiry = 7, MinimumInterestDays = 7, IsActive = true };
+        var jt = new JewelType { Code = "CH", Name = "Gold Chain", IsActive = true };
+        ctx.Customers.Add(cust);
+        ctx.Schemes.AddRange(sch1, sch2);
+        ctx.JewelTypes.Add(jt);
+        await ctx.SaveChangesAsync();
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var oldPledgeDate = today.AddDays(-60);
+        var ownerId = Guid.NewGuid();
+        var loan = await loans.IssueNewLoanAsync(new CreateLoanDto(
+            cust.Id, sch1.Id, oldPledgeDate, 100000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Gold Chain", 1, 25m, 1m, 24m, 91.6m, 6500m, 142896m) },
+            "Old Nominee", "Spouse", "PKT-10", null, null, ownerId, UserRole.Owner));
+
+        var initialCalc = calc.CalculateInterest(sch1, loan.LoanAmount, loan.PledgeDate, today, loan.LastInterestPaidDate);
+        initialCalc.TotalInterest.Should().Be(2000.00m);
+
+        var newPledgeDate = today.AddDays(-90);
+        var updated = await loans.UpdateLoanAsync(new UpdateLoanDto(
+            loan.Id,
+            sch2.Id,
+            newPledgeDate,
+            120000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Heavy Gold Chain", 1, 32m, 2m, 30m, 91.6m, 6500m, 178620m) },
+            "New Nominee",
+            "Daughter",
+            "PKT-22",
+            null,
+            "Changed slab to 2% and updated amount",
+            "Slab change",
+            ownerId,
+            UserRole.Owner,
+            "admin@jgf"));
+
+        updated.SchemeId.Should().Be(sch2.Id);
+        updated.PledgeDate.Should().Be(newPledgeDate);
+        updated.LoanAmount.Should().Be(120000m);
+        updated.LastInterestPaidDate.Should().Be(newPledgeDate);
+        updated.PacketNumber.Should().Be("PKT-22");
+        updated.NomineeName.Should().Be("New Nominee");
+
+        var recalculated = calc.CalculateInterest(sch2, updated.LoanAmount, updated.PledgeDate, today, updated.LastInterestPaidDate);
+        // 90 days = 3 months * 2.0%/mo * 120,000 = 7,200.00
+        recalculated.TotalInterest.Should().Be(7200.00m);
+
+        var audit = await accounting.RunIntegrityAuditAsync(today);
+        audit.HasDiscrepancies.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task UpdateLoanAsync_WhenPriorInterestPaidAndSlabChanged_ShouldRecalculateFromLoanDateMinusPaid()
+    {
+        using var ctx = CreateContext();
+        var perm = new PermissionService();
+        var master = new MasterDataService(ctx);
+        var loans = new LoanService(ctx, master, perm);
+        var receipts = new ReceiptService(ctx, master, perm);
+        var calc = new StandardInterestCalculator();
+
+        var cust = new Customer { Code = "C0001", Name = "Cust 1", Phone = "9486179255", NomineeName = "Nom", AadhaarNumber = "123456789012" };
+        var sch1 = new Scheme { Code = "S1", Name = "1% Slab", InterestRatePerMonth = 1.0m, MaxLtvPercentage = 75m, TenureMonths = 12, GraceDaysAfterExpiry = 7, MinimumInterestDays = 7, IsActive = true };
+        var sch2 = new Scheme { Code = "S2", Name = "1.5% Slab", InterestRatePerMonth = 1.5m, MaxLtvPercentage = 75m, TenureMonths = 12, GraceDaysAfterExpiry = 7, MinimumInterestDays = 7, IsActive = true };
+        var jt = new JewelType { Code = "CH", Name = "Gold Chain", IsActive = true };
+        ctx.Customers.Add(cust);
+        ctx.Schemes.AddRange(sch1, sch2);
+        ctx.JewelTypes.Add(jt);
+        await ctx.SaveChangesAsync();
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var pledgeDate = today.AddDays(-60);
+        var paidToDate = today.AddDays(-30);
+        var ownerId = Guid.NewGuid();
+
+        var loan = await loans.IssueNewLoanAsync(new CreateLoanDto(
+            cust.Id, sch1.Id, pledgeDate, 100000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Gold Chain", 1, 25m, 0m, 25m, 91.6m, 6500m, 148850m) },
+            "Nom", "Spouse", null, null, null, ownerId, UserRole.Owner));
+
+        // Pay Month 1 interest at old 1.0% slab = Rs 1,000
+        await receipts.ProcessReceiptAsync(new CreateReceiptDto(
+            loan.Id, paidToDate, ReceiptType.InterestOnly, PaymentMode.Cash,
+            0m, 1000m, 0m, 0m, 0m, null, 0m, null, null, pledgeDate, paidToDate, 30, ownerId, UserRole.Owner));
+
+        // Owner changes Loan Slab to 1.5%/mo
+        var updated = await loans.UpdateLoanAsync(new UpdateLoanDto(
+            loan.Id,
+            sch2.Id,
+            pledgeDate,
+            100000m,
+            new List<CreateLoanItemDto> { new(jt.Id, "Gold Chain", 1, 25m, 0m, 25m, 91.6m, 6500m, 148850m) },
+            "Nom",
+            "Spouse",
+            null,
+            null,
+            null,
+            "Change slab from 1% to 1.5%",
+            ownerId,
+            UserRole.Owner,
+            "admin@jgf"));
+
+        updated.LastInterestPaidDate.Should().BeNull();
+
+        // Recalculated from Loan Date (60 days at 1.5%/mo = Rs 3,000) minus prior Rs 1,000 paid = Rs 2,000 due
+        var reloaded = await loans.GetLoanByIdAsync(loan.Id);
+        var priorPaid = reloaded!.Receipts.Where(r => !r.IsDeleted).Sum(r => r.InterestAmount + r.PenalInterestAmount);
+        var rawCalc = calc.CalculateInterest(sch2, reloaded.LoanAmount, reloaded.PledgeDate, today, reloaded.LastInterestPaidDate);
+        var adjusted = StandardInterestCalculator.AdjustForPriorPaidInterest(rawCalc, reloaded.LastInterestPaidDate, priorPaid);
+
+        rawCalc.TotalInterest.Should().Be(3000.00m);
+        adjusted.TotalInterest.Should().Be(2000.00m);
+    }
 }

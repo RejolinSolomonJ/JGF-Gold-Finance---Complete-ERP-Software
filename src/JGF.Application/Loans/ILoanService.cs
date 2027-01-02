@@ -56,12 +56,30 @@ public record DeleteLoanDto(
     string? UserName = null
 );
 
+public record UpdateLoanDto(
+    Guid LoanId,
+    Guid SchemeId,
+    DateOnly PledgeDate,
+    decimal LoanAmount,
+    List<CreateLoanItemDto> Items,
+    string? NomineeName,
+    string? NomineeRelationship,
+    string? PacketNumber,
+    string? JewelPhotoPath,
+    string? Notes,
+    string? EditReason,
+    Guid UserId,
+    UserRole UserRole,
+    string? UserName = null
+);
+
 public interface ILoanService
 {
     Task<Loan?> GetLoanByIdAsync(Guid loanId, CancellationToken ct = default);
     Task<Loan?> FindLoanByNumberOrBarcodeAsync(string query, CancellationToken ct = default);
     Task<List<Loan>> SearchLoansAsync(string query, int take = 50, CancellationToken ct = default);
     Task<Loan> IssueNewLoanAsync(CreateLoanDto dto, CancellationToken ct = default);
+    Task<Loan> UpdateLoanAsync(UpdateLoanDto dto, CancellationToken ct = default);
     Task<Loan> TopUpLoanAsync(TopUpLoanDto dto, CancellationToken ct = default);
     Task<(Receipt ClosingReceipt, Loan NewLoan)> RenewLoanAsync(RenewalDto dto, CancellationToken ct = default);
     Task<List<LoanLedgerEntry>> GetLoanHistoryAsync(Guid loanId, CancellationToken ct = default);

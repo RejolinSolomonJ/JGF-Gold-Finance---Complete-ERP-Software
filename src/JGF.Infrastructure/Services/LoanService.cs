@@ -256,6 +256,244 @@ public class LoanService : DbServiceBase, ILoanService
         });
     }
 
+    public async Task<Loan> UpdateLoanAsync(UpdateLoanDto dto, CancellationToken ct = default)
+    {
+        _permissionService.EnsurePermission(dto.UserRole, Permission.EditLoan);
+
+        if (dto.LoanAmount <= 0)
+            throw new ArgumentException("Loan amount must be greater than zero.");
+        if (dto.Items == null || dto.Items.Count == 0)
+            throw new ArgumentException("At least one pledged jewel item is required.");
+        if (dto.Items.Any(i => i.Quantity <= 0 || i.GrossWeight <= 0 || i.NetWeight <= 0 || i.DeductionWeight < 0 || i.DeductionWeight > i.GrossWeight))
+            throw new ArgumentException("All jewel items must have positive quantity and valid weights.");
+
+        await using var scope = await GetContextAsync(ct);
+        var context = scope.Context;
+
+        var loan = await context.Loans
+            .Include(l => l.Customer)
+            .Include(l => l.Scheme)
+            .Include(l => l.Items)
+            .Include(l => l.Receipts)
+            .Include(l => l.LedgerEntries)
+            .FirstOrDefaultAsync(l => l.Id == dto.LoanId, ct)
+            ?? throw new ArgumentException("Loan not found.");
+
+        if (loan.Status == LoanStatus.Closed || loan.Status == LoanStatus.Auctioned)
+            throw new InvalidOperationException($"Cannot edit loan '{loan.LoanNumber}' because it is already {loan.Status}.");
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        if (dto.PledgeDate != loan.PledgeDate && dto.PledgeDate < today && dto.UserRole != UserRole.Owner)
+            throw new UnauthorizedAccessException("Changing to a back-dated pledge date is restricted to the Owner role.");
+
+        var newScheme = await context.Schemes.FirstOrDefaultAsync(s => s.Id == dto.SchemeId && !s.IsDeleted, ct)
+            ?? throw new ArgumentException("Selected loan scheme / slab does not exist.");
+
+        var activeReceipts = loan.Receipts.Where(r => !r.IsDeleted).ToList();
+        var principalPaid = activeReceipts.Sum(r => r.PrincipalAmount);
+        if (dto.LoanAmount < principalPaid)
+            throw new ArgumentException($"Loan amount (₹{dto.LoanAmount:N2}) cannot be less than principal already repaid (₹{principalPaid:N2}).");
+        if (principalPaid > 0m && dto.LoanAmount == principalPaid)
+            throw new ArgumentException($"Loan amount must exceed principal already repaid (₹{principalPaid:N2}) for an open loan.");
+
+        var oldSchemeId = loan.SchemeId;
+        var oldSchemeName = loan.Scheme?.Name ?? string.Empty;
+        var oldPledgeDate = loan.PledgeDate;
+        var oldLoanAmount = loan.LoanAmount;
+        var oldNetWeight = loan.NetWeight;
+        var oldNominee = loan.NomineeName;
+        var oldPacket = loan.PacketNumber;
+
+        bool financialChanged = oldLoanAmount != dto.LoanAmount || oldPledgeDate != dto.PledgeDate;
+        bool interestTriggerChanged = oldSchemeId != dto.SchemeId || financialChanged;
+
+        var totalInterestPaid = activeReceipts.Sum(r => r.InterestAmount + r.PenalInterestAmount);
+
+        var totalGross = dto.Items.Sum(i => i.GrossWeight);
+        var totalDeduction = dto.Items.Sum(i => i.DeductionWeight);
+        var totalNet = dto.Items.Sum(i => i.NetWeight);
+        var totalAppraised = dto.Items.Sum(i => i.AppraisedValue);
+
+        var strategy = context.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            var isRelational = context.Database.IsRelational();
+            await using var tx = isRelational ? await context.Database.BeginTransactionAsync(ct) : null;
+
+            if (financialChanged)
+            {
+                var closedDay = await context.DayCloses
+                    .AsNoTracking()
+                    .Where(d => !d.IsDeleted && d.Status == DayCloseStatus.Closed &&
+                                (d.CloseDate == oldPledgeDate || d.CloseDate == dto.PledgeDate))
+                    .Select(d => d.CloseDate)
+                    .FirstOrDefaultAsync(ct);
+
+                if (closedDay != default)
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot change loan amount or pledge date because the Day Book for {closedDay:dd-MM-yyyy} is already closed.\nYou can still change the Loan Slab/Scheme, Nominee, Packet, or Jewel items, or reopen the Day Book first.");
+                }
+            }
+
+            var utcNow = DateTime.UtcNow;
+
+            loan.SchemeId = newScheme.Id;
+            loan.Scheme = newScheme;
+            loan.PledgeDate = dto.PledgeDate;
+            loan.MaturityDate = dto.PledgeDate.AddMonths(newScheme.TenureMonths > 0 ? newScheme.TenureMonths : 12);
+            loan.LoanAmount = dto.LoanAmount;
+            loan.MarketValue = totalAppraised;
+            loan.NetWeight = totalNet;
+            loan.GrossWeight = totalGross;
+            loan.DeductionWeight = totalDeduction;
+            if (dto.Items.FirstOrDefault()?.RatePerGram > 0)
+            {
+                loan.ApplicableGoldRate = dto.Items.First().RatePerGram;
+            }
+            loan.NomineeName = string.IsNullOrWhiteSpace(dto.NomineeName) ? null : dto.NomineeName.Trim();
+            loan.NomineeRelationship = string.IsNullOrWhiteSpace(dto.NomineeRelationship) ? null : dto.NomineeRelationship.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.PacketNumber))
+            {
+                loan.PacketNumber = dto.PacketNumber.Trim();
+            }
+            loan.JewelPhotoPath = string.IsNullOrWhiteSpace(dto.JewelPhotoPath) ? null : dto.JewelPhotoPath.Trim();
+            loan.Notes = string.IsNullOrWhiteSpace(dto.Notes) ? null : dto.Notes.Trim();
+
+            // Recalculate interest from PledgeDate (Loan Date):
+            // - If no prior interest receipts exist, align LastInterestPaidDate directly to PledgeDate.
+            // - If prior interest was paid and slab/date/amount changed, clear LastInterestPaidDate so
+            //   lifetime interest recalculates from PledgeDate and credits prior paid interest.
+            if (totalInterestPaid <= 0m)
+            {
+                loan.LastInterestPaidDate = dto.PledgeDate;
+            }
+            else if (interestTriggerChanged)
+            {
+                loan.LastInterestPaidDate = null;
+            }
+
+            // Replace LoanItems cleanly
+            var oldItems = loan.Items.Where(i => !i.IsDeleted).ToList();
+            if (oldItems.Count > 0)
+            {
+                context.LoanItems.RemoveRange(oldItems);
+            }
+
+            var defaultJewelType = await context.JewelTypes.FirstOrDefaultAsync(ct)
+                ?? throw new InvalidOperationException("No JewelType configured.");
+            var validJewelTypeIds = await context.JewelTypes.Select(jt => jt.Id).ToListAsync(ct);
+
+            int itemIdx = 1;
+            foreach (var itemDto in dto.Items)
+            {
+                var jtId = (itemDto.JewelTypeId != Guid.Empty && validJewelTypeIds.Contains(itemDto.JewelTypeId))
+                    ? itemDto.JewelTypeId
+                    : defaultJewelType.Id;
+
+                await context.LoanItems.AddAsync(new LoanItem
+                {
+                    LoanId = loan.Id,
+                    ItemNumber = itemIdx++,
+                    JewelTypeId = jtId,
+                    Description = itemDto.Description.Trim(),
+                    Quantity = itemDto.Quantity,
+                    GrossWeight = itemDto.GrossWeight,
+                    DeductionWeight = itemDto.DeductionWeight,
+                    NetWeight = itemDto.NetWeight,
+                    PurityPercentage = itemDto.PurityPercent,
+                    AppraisedValue = itemDto.AppraisedValue,
+                    MarketValue = itemDto.AppraisedValue
+                }, ct);
+            }
+
+            if (financialChanged)
+            {
+                // Update chronological sub-ledger disbursement & recompute running balances
+                var activeLedger = loan.LedgerEntries
+                    .Where(e => !e.IsDeleted)
+                    .OrderBy(e => e.EntryDate)
+                    .ThenBy(e => e.CreatedAtUtc)
+                    .ToList();
+
+                var initialDisbursement = activeLedger.FirstOrDefault(e => e.EntryType == LoanLedgerEntryType.Disbursement);
+                if (initialDisbursement != null)
+                {
+                    initialDisbursement.EntryDate = dto.PledgeDate;
+                    initialDisbursement.DebitAmount = dto.LoanAmount;
+                    initialDisbursement.Narration = $"Gold loan disbursement against {loan.LoanNumber} (Net: {totalNet:F3}g)";
+                }
+
+                decimal runningBal = 0m;
+                foreach (var entry in activeLedger.OrderBy(e => e.EntryDate).ThenBy(e => e.CreatedAtUtc))
+                {
+                    runningBal += entry.DebitAmount - entry.CreditAmount;
+                    entry.Balance = runningBal;
+                }
+
+                // Update original Loan Disbursement accounting voucher to keep DayBook & Trial Balance reconciled
+                var loanVoucher = await context.Vouchers
+                    .Include(v => v.Lines)
+                    .FirstOrDefaultAsync(v => !v.IsDeleted && v.ReferenceType == "Loan" && v.ReferenceId == loan.Id, ct);
+
+                if (loanVoucher != null)
+                {
+                    loanVoucher.VoucherDate = dto.PledgeDate;
+                    loanVoucher.TotalDebit = dto.LoanAmount;
+                    loanVoucher.TotalCredit = dto.LoanAmount;
+                    foreach (var line in loanVoucher.Lines.Where(l => !l.IsDeleted))
+                    {
+                        if (line.DebitAmount > 0m) line.DebitAmount = dto.LoanAmount;
+                        else if (line.CreditAmount > 0m) line.CreditAmount = dto.LoanAmount;
+                    }
+                }
+            }
+
+            var rawAuditUser = string.IsNullOrWhiteSpace(dto.UserName) ? dto.UserId.ToString() : dto.UserName.Trim();
+            var safeAuditUser = rawAuditUser.Length > 50 ? rawAuditUser[..50] : rawAuditUser;
+            Guid? auditUserId = (dto.UserId != Guid.Empty && await context.Users.AsNoTracking().AnyAsync(u => u.Id == dto.UserId, ct))
+                ? dto.UserId : null;
+
+            await context.AuditLogs.AddAsync(new AuditLog
+            {
+                TableName = "Loans",
+                RecordId = loan.Id,
+                Action = AuditAction.Update,
+                Timestamp = utcNow,
+                UserId = auditUserId,
+                UserName = safeAuditUser,
+                OldValues = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    SchemeId = oldSchemeId,
+                    SchemeName = oldSchemeName,
+                    PledgeDate = oldPledgeDate.ToString("yyyy-MM-dd"),
+                    LoanAmount = oldLoanAmount,
+                    NetWeight = oldNetWeight,
+                    NomineeName = oldNominee,
+                    PacketNumber = oldPacket
+                }),
+                NewValues = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    SchemeId = newScheme.Id,
+                    SchemeName = newScheme.Name,
+                    PledgeDate = dto.PledgeDate.ToString("yyyy-MM-dd"),
+                    LoanAmount = dto.LoanAmount,
+                    NetWeight = totalNet,
+                    NomineeName = loan.NomineeName,
+                    PacketNumber = loan.PacketNumber,
+                    RecalculatedFromLoanDate = interestTriggerChanged,
+                    Reason = string.IsNullOrWhiteSpace(dto.EditReason) ? "Edited loan details" : dto.EditReason.Trim()
+                }),
+                AffectedColumns = "SchemeId,PledgeDate,LoanAmount,Items,NomineeName,PacketNumber,LastInterestPaidDate"
+            }, ct);
+
+            await context.SaveChangesAsync(ct);
+            if (tx != null) await tx.CommitAsync(ct);
+
+            return loan;
+        });
+    }
+
     public async Task<Loan> TopUpLoanAsync(TopUpLoanDto dto, CancellationToken ct = default)
     {
         _permissionService.EnsurePermission(dto.UserRole, Permission.EditLoan);

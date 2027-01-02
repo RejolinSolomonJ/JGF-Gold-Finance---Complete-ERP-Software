@@ -111,7 +111,8 @@ public class JlReportService : DbServiceBase, IJlReportService
                 l.LastInterestPaidDate,
                 l.Status,
                 l.PacketNumber,
-                PrincipalRepaid = l.Receipts.Sum(r => (decimal?)r.PrincipalAmount) ?? 0m,
+                PrincipalRepaid = l.Receipts.Where(r => !r.IsDeleted).Sum(r => (decimal?)r.PrincipalAmount) ?? 0m,
+                InterestPaid = l.Receipts.Where(r => !r.IsDeleted).Sum(r => (decimal?)(r.InterestAmount + r.PenalInterestAmount)) ?? 0m,
                 BankCustodyName = l.BankPledgeLoans
                     .Where(b => !b.IsReleased && !b.IsDeleted)
                     .Select(b => b.BankPledge.Bank.Name)
@@ -161,6 +162,7 @@ public class JlReportService : DbServiceBase, IJlReportService
                     l.GracePeriodDays,
                     l.MinimumInterestDays);
 
+            calcResult = StandardInterestCalculator.AdjustForPriorPaidInterest(calcResult, l.LastInterestPaidDate, l.InterestPaid);
             var accruedInterest = calcResult.TotalInterest;
             var isOverdue = today > l.MaturityDate;
             var totalPayable = principalBalance + accruedInterest;
@@ -915,16 +917,14 @@ public class JlReportService : DbServiceBase, IJlReportService
             currentOutstandingPrincipal += bal;
 
             var calcFrom = al.LastInterestPaidDate ?? al.PledgeDate;
+            var interestPaid = al.Receipts.Where(r => !r.IsDeleted).Sum(r => r.InterestAmount + r.PenalInterestAmount);
             var res = _interestCalculator.CalculateInterest(
+                al.Scheme,
                 bal,
-                al.Scheme.InterestRatePerMonth,
-                al.Scheme.PenalInterestRatePerMonth,
                 al.PledgeDate,
                 today,
-                al.LastInterestPaidDate,
-                al.Scheme.TenureMonths,
-                al.Scheme.GracePeriodDays,
-                al.Scheme.MinimumInterestDays);
+                al.LastInterestPaidDate);
+            res = StandardInterestCalculator.AdjustForPriorPaidInterest(res, al.LastInterestPaidDate, interestPaid);
 
             currentAccruedInterest += res.TotalInterest;
         }

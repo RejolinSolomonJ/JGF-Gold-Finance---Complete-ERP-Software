@@ -158,7 +158,10 @@ public partial class LoanReceiptControl : UserControl
         TxtCustomerName.Text = loan.Customer?.FullName ?? "-";
         TxtCustomerMobile.Text = loan.Customer?.MobileNumber ?? "-";
         TxtLoanNo.Text = $"{loan.LoanNumber} ({loan.Status})";
-        TxtSchemeInfo.Text = $"{loan.Scheme?.Name} @ {loan.Scheme?.InterestRatePerMonth:F2}% / mo";
+        var effectiveDisplayRate = loan.Scheme != null
+            ? StandardInterestCalculator.GetEffectiveMonthlyRate(loan.Scheme, _currentPrincipalBalance > 0 ? _currentPrincipalBalance : loan.LoanAmount)
+            : 1.50m;
+        TxtSchemeInfo.Text = $"{loan.Scheme?.Name} @ {effectiveDisplayRate:F2}% / mo";
         TxtPledgeDate.Text = ValidationHelper.FormatDate(loan.PledgeDate);
         TxtLastPaid.Text = loan.LastInterestPaidDate.HasValue 
             ? $"Last Paid: {ValidationHelper.FormatDate(loan.LastInterestPaidDate.Value)}" 
@@ -203,7 +206,8 @@ public partial class LoanReceiptControl : UserControl
         };
 
         var principal = _currentPrincipalBalance > 0 ? _currentPrincipalBalance : _loadedLoan.LoanAmount;
-        _monthlyInterestDue = Math.Round(principal * (scheme.InterestRatePerMonth / 100m), 2, MidpointRounding.AwayFromZero);
+        var effectiveRate = StandardInterestCalculator.GetEffectiveMonthlyRate(scheme, principal);
+        _monthlyInterestDue = Math.Round(principal * (effectiveRate / 100m), 2, MidpointRounding.AwayFromZero);
 
         _calcResult = _interestCalculator.CalculateInterest(
             scheme,
@@ -211,6 +215,9 @@ public partial class LoanReceiptControl : UserControl
             _loadedLoan.PledgeDate,
             receiptDate,
             _loadedLoan.LastInterestPaidDate);
+
+        var priorPaidInterest = _pastReceipts.Where(r => !r.IsDeleted).Sum(r => r.InterestAmount + r.PenalInterestAmount);
+        _calcResult = StandardInterestCalculator.AdjustForPriorPaidInterest(_calcResult, _loadedLoan.LastInterestPaidDate, priorPaidInterest);
 
         GridInterest.ItemsSource = _calcResult.Breakdown;
 
@@ -243,7 +250,7 @@ public partial class LoanReceiptControl : UserControl
         }
         if (TxtInterestHelperRate != null)
         {
-            TxtInterestHelperRate.Text = $"(@ {scheme.InterestRatePerMonth:F2}%/mo = {ValidationHelper.FormatCurrency(_monthlyInterestDue)}/mo)";
+            TxtInterestHelperRate.Text = $"(@ {effectiveRate:F2}%/mo = {ValidationHelper.FormatCurrency(_monthlyInterestDue)}/mo)";
         }
 
         // Update golden Pay to Close Now card
@@ -808,19 +815,20 @@ public partial class LoanReceiptControl : UserControl
 
                 if (loan.Status == LoanStatus.Active || loan.Status == LoanStatus.PartiallyPaid)
                 {
-                    monthlyInterest = Math.Round(balance * (scheme.InterestRatePerMonth / 100m), 2, MidpointRounding.AwayFromZero);
+                    var effectiveRate = StandardInterestCalculator.GetEffectiveMonthlyRate(scheme, balance);
+                    monthlyInterest = Math.Round(balance * (effectiveRate / 100m), 2, MidpointRounding.AwayFromZero);
 
                     var calc = _interestCalculator.CalculateInterest(
+                        scheme,
                         balance,
-                        scheme.InterestRatePerMonth,
-                        scheme.PenalInterestRatePerMonth,
                         loan.PledgeDate,
                         today,
                         loan.LastInterestPaidDate,
-                        scheme.MaxTenureMonths,
-                        scheme.GraceDaysAfterExpiry,
-                        scheme.MinimumInterestDays,
                         false);
+
+                    var receiptsForLoan = await _receiptService.GetReceiptsForLoanAsync(loan.Id);
+                    var priorIntPaid = receiptsForLoan.Where(r => !r.IsDeleted).Sum(r => r.InterestAmount + r.PenalInterestAmount);
+                    calc = StandardInterestCalculator.AdjustForPriorPaidInterest(calc, loan.LastInterestPaidDate, priorIntPaid);
 
                     accruedInterest = calc.TotalInterest;
                     payToClose = balance + accruedInterest;

@@ -25,22 +25,7 @@ public class StandardInterestCalculator : IInterestCalculator
                 calculateUpToDate, principal, principal, 0, 0, 0, 0, 0, 0, new List<InterestPeriodBreakdown>());
         }
 
-        var effectiveMonthlyRate = scheme.InterestRatePerMonth;
-
-        // If amount slabs are configured on the scheme, override the default rate with the matching bracket
-        if (scheme.Slabs != null && scheme.Slabs.Count > 0)
-        {
-            var matchedSlab = scheme.Slabs
-                .Where(s => !s.IsDeleted && principal >= s.MinAmount && principal <= s.MaxAmount)
-                .OrderBy(s => s.MinAmount)
-                .FirstOrDefault()
-                ?? scheme.Slabs.Where(s => !s.IsDeleted).OrderByDescending(s => s.MaxAmount).FirstOrDefault();
-
-            if (matchedSlab != null)
-            {
-                effectiveMonthlyRate = matchedSlab.InterestRatePerMonth;
-            }
-        }
+        var effectiveMonthlyRate = GetEffectiveMonthlyRate(scheme, principal);
 
         var effectiveMinDays = scheme.MinimumInterestDays > 0
             ? scheme.MinimumInterestDays
@@ -325,6 +310,94 @@ public class StandardInterestCalculator : IInterestCalculator
 
         // Standard 30-day month pro-rata calculation
         return Math.Round(days / 30m, 4, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>
+    /// Returns the effective monthly interest rate for a scheme and principal (honoring amount slabs if configured).
+    /// </summary>
+    public static decimal GetEffectiveMonthlyRate(Scheme scheme, decimal principal)
+    {
+        ArgumentNullException.ThrowIfNull(scheme);
+        var effectiveMonthlyRate = scheme.InterestRatePerMonth;
+
+        if (scheme.Slabs != null && scheme.Slabs.Count > 0)
+        {
+            var matchedSlab = scheme.Slabs
+                .Where(s => !s.IsDeleted && principal >= s.MinAmount && principal <= s.MaxAmount)
+                .OrderBy(s => s.MinAmount)
+                .FirstOrDefault()
+                ?? scheme.Slabs.Where(s => !s.IsDeleted).OrderByDescending(s => s.MaxAmount).FirstOrDefault();
+
+            if (matchedSlab != null)
+            {
+                effectiveMonthlyRate = matchedSlab.InterestRatePerMonth;
+            }
+        }
+
+        return effectiveMonthlyRate;
+    }
+
+    /// <summary>
+    /// When a loan's slab/scheme or pledge date was edited after prior interest payments (clearing LastInterestPaidDate),
+    /// recalculates total lifetime interest from the loan date and deducts prior interest already paid.
+    /// </summary>
+    public static InterestCalculationResult AdjustForPriorPaidInterest(
+        InterestCalculationResult calc,
+        DateOnly? lastInterestPaidDate,
+        decimal priorPaidInterest)
+    {
+        if (lastInterestPaidDate.HasValue || priorPaidInterest <= 0m)
+        {
+            return calc;
+        }
+
+        var credited = Math.Min(calc.TotalInterest, priorPaidInterest);
+        var remainingTotal = Math.Max(0m, calc.TotalInterest - priorPaidInterest);
+        decimal remainingRegular;
+        decimal remainingPenal;
+
+        if (calc.PenalInterest > 0m)
+        {
+            var regularAfterCredit = calc.RegularInterest - priorPaidInterest;
+            if (regularAfterCredit >= 0m)
+            {
+                remainingRegular = regularAfterCredit;
+                remainingPenal = calc.PenalInterest;
+            }
+            else
+            {
+                remainingRegular = 0m;
+                remainingPenal = Math.Max(0m, calc.PenalInterest + regularAfterCredit);
+            }
+        }
+        else
+        {
+            remainingRegular = remainingTotal;
+            remainingPenal = 0m;
+        }
+
+        var breakdown = new List<InterestPeriodBreakdown>(calc.Breakdown)
+        {
+            new(
+                calc.Breakdown.FirstOrDefault()?.FromDate ?? calc.AsOfDate,
+                calc.AsOfDate,
+                calc.CurrentPrincipal,
+                0,
+                0m,
+                0m,
+                -credited,
+                false,
+                $"Less: Prior interest already paid (recalculated from loan date): -₹{credited:N2}")
+        };
+
+        return calc with
+        {
+            RegularInterest = remainingRegular,
+            PenalInterest = remainingPenal,
+            TotalInterest = remainingTotal,
+            TotalOutstandingAmount = calc.CurrentPrincipal + remainingTotal,
+            Breakdown = breakdown
+        };
     }
 }
 

@@ -241,6 +241,7 @@ public partial class LoanDirectoryControl : UserControl
                     l.Status,
                     l.PacketNumber,
                     PrincipalPaid = l.Receipts.Where(r => !r.IsDeleted).Sum(r => (decimal?)r.PrincipalAmount) ?? 0m,
+                    InterestPaid = l.Receipts.Where(r => !r.IsDeleted).Sum(r => (decimal?)(r.InterestAmount + r.PenalInterestAmount)) ?? 0m,
                     Items = l.Items.Select(i => new
                     {
                         JewelName = i.JewelType != null ? i.JewelType.Name : "Item",
@@ -316,15 +317,19 @@ public partial class LoanDirectoryControl : UserControl
                     closedOrLastPaid = "None";
                 }
 
+                var effectiveRate = _schemesById.TryGetValue(loan.SchemeId, out var fullScheme)
+                    ? StandardInterestCalculator.GetEffectiveMonthlyRate(fullScheme, remainingPrincipal > 0 ? remainingPrincipal : loan.LoanAmount)
+                    : loan.SchemeRate;
+
                 decimal monthlyInterest = 0m;
                 decimal accruedInterest = 0m;
                 decimal payToClose = 0m;
 
                 if (loan.Status == LoanStatus.Active || loan.Status == LoanStatus.PartiallyPaid)
                 {
-                    monthlyInterest = Math.Round(remainingPrincipal * (loan.SchemeRate / 100m), 2, MidpointRounding.AwayFromZero);
+                    monthlyInterest = Math.Round(remainingPrincipal * (effectiveRate / 100m), 2, MidpointRounding.AwayFromZero);
 
-                    var calc = _schemesById.TryGetValue(loan.SchemeId, out var fullScheme)
+                    var calc = fullScheme != null
                         ? _interestCalculator.CalculateInterest(
                             fullScheme,
                             remainingPrincipal,
@@ -344,6 +349,7 @@ public partial class LoanDirectoryControl : UserControl
                             loan.MinimumInterestDays,
                             false);
 
+                    calc = StandardInterestCalculator.AdjustForPriorPaidInterest(calc, loan.LastInterestPaidDate, loan.InterestPaid);
                     accruedInterest = calc.TotalInterest;
                     payToClose = remainingPrincipal + accruedInterest;
                 }
@@ -356,7 +362,7 @@ public partial class LoanDirectoryControl : UserControl
                     CustomerMobile = loan.CustomerPhone,
                     PledgeDate = loan.PledgeDate,
                     MaturityDate = loan.MaturityDate,
-                    SchemeInfo = $"{loan.SchemeName} ({loan.SchemeRate:F2}%)",
+                    SchemeInfo = $"{loan.SchemeName} ({effectiveRate:F2}%)",
                     JewelDetails = jewelDesc,
                     DisbursedAmount = loan.LoanAmount,
                     PrincipalPaid = loan.PrincipalPaid,
@@ -592,6 +598,51 @@ public partial class LoanDirectoryControl : UserControl
         }
 
         await DeleteLoanWithPasswordAsync(item);
+    }
+
+    private async void OnEditSelectedLoanClick(object sender, RoutedEventArgs e)
+    {
+        var item = GetSelectedLoanItem();
+        if (item == null)
+        {
+            MessageBox.Show("Please select a loan from the table first.", "Select Loan", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        await OpenEditLoanDialogAsync(item);
+    }
+
+    private async void OnEditLoanRowClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is LoanDirectoryItemViewModel item)
+        {
+            await OpenEditLoanDialogAsync(item);
+        }
+    }
+
+    private async Task OpenEditLoanDialogAsync(LoanDirectoryItemViewModel item)
+    {
+        if (!item.IsOpen)
+        {
+            MessageBox.Show($"Loan '{item.LoanNumber}' is {item.Status} and cannot be edited.", "Cannot Edit", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (_currentUser != null && _currentUser.Role == UserRole.Cashier)
+        {
+            MessageBox.Show("Only Owner or Manager can edit loan details.", "Permission Denied", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var dlg = new EditLoanDialog(item.LoanId, _contextFactory, _loanService, _schemeService, _interestCalculator, _currentUser)
+        {
+            Owner = Window.GetWindow(this)
+        };
+
+        if (dlg.ShowDialog() == true && dlg.SavedSuccessfully)
+        {
+            await LoadLoanDirectoryAsync();
+        }
     }
 
     private async void OnDeleteLoanRowClick(object sender, RoutedEventArgs e)
